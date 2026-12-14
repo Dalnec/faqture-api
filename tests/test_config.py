@@ -1,47 +1,95 @@
 import pytest
-from config import Config
+
+from config import PROVEEDOR_FAQTURE, PROVEEDOR_LEGACY, load_config
+
+INI_MINIMO = """
+[BASE]
+DB_NAME = testdb
+DB_USER = user
+DB_PASS = pass
+DB_HOST = localhost
+DB_PORT = 5432
+
+[BACKUP]
+BU_NAME = backup
+BU_STATE = True
+BU_DRIVE = False
+BU_TIME = 00:00:00
+BU_TIME2 = 23:59:00
+
+[MAIN]
+M_DOC = True
+M_ANUL = False
+M_NCREDI = True
+M_NVENTAS = False
+M_GUIA = False
+
+[MODELS]
+DATE_HEADER = 2025-01-01
+"""
 
 
-def test_config_creation():
-    config = Config(
-        db_name="testdb",
-        db_user="user",
-        db_pass="pass",
-        db_host="localhost",
-        db_port="5432",
-        db_bk_name="backup",
-        db_state=True,
-        db_drive=False,
-        db_time="00:00:00",
-        db_time2="23:59:00",
-        state_doc=True,
-        state_anul=False,
-        state_ncredi=False,
-        state_nventas=False,
-        state_guia=False,
-        date_header="2025-01-01",
-        debug=False,
-        api_ssl_verify=False,
-    )
-    assert config.db_name == "testdb"
-    assert config.db_port == "5432"
+def _escribir(tmp_path, extra=''):
+    ruta = tmp_path / 'config.ini'
+    ruta.write_text(INI_MINIMO + extra, encoding='utf-8')
+    return ruta
+
+
+def test_lee_secciones_obligatorias(tmp_path):
+    config = load_config(_escribir(tmp_path))
+    assert config.db_name == 'testdb'
+    assert config.db_port == '5432'
     assert config.state_doc is True
+    assert config.state_anul is False
+    assert config.state_ncredi is True
+    assert config.date_header == '2025-01-01'
+
+
+def test_valores_por_defecto_de_secciones_opcionales(tmp_path):
+    config = load_config(_escribir(tmp_path))
     assert config.debug is False
+    assert config.api_ssl_verify is False
+    assert config.proveedor == PROVEEDOR_LEGACY
+    assert config.backend_url == ''
+    assert config.poll_interval == 300
+    assert config.client_name == ''
+
+
+def test_proveedor_faqture_y_backend(tmp_path):
+    extra = """
+[API]
+PROVIDER = Faqture
+SSL_VERIFY = True
+
+[BACKEND]
+BACKEND_URL = https://monitor.example.com/
+POLL_INTERVAL = 60
+"""
+    config = load_config(_escribir(tmp_path, extra))
+    assert config.proveedor == PROVEEDOR_FAQTURE
+    assert config.api_ssl_verify is True
+    assert config.backend_url == 'https://monitor.example.com'
+    assert config.poll_interval == 60
+
+
+def test_proveedor_invalido(tmp_path):
+    with pytest.raises(ValueError, match='PROVIDER'):
+        load_config(_escribir(tmp_path, '\n[API]\nPROVIDER = otro\n'))
+
+
+def test_archivo_inexistente(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        load_config(tmp_path / 'no-existe.ini')
+
+
+def test_acepta_comentarios_al_final_de_la_linea(tmp_path):
+    extra = '\n[API]\nPROVIDER = faqture ; legacy | faqture\nSSL_VERIFY = False ; solo legacy\n'
+    config = load_config(_escribir(tmp_path, extra))
+    assert config.proveedor == PROVEEDOR_FAQTURE
     assert config.api_ssl_verify is False
 
 
-def test_config_boolean_fields():
-    config = Config(
-        db_name="testdb", db_user="user", db_pass="pass",
-        db_host="localhost", db_port="5432", db_bk_name="backup",
-        db_state=False, db_drive=True, db_time="00:00:00",
-        db_time2="23:59:00", state_doc=True, state_anul=True,
-        state_ncredi=True, state_nventas=True, state_guia=True,
-        date_header="2025-01-01", debug=True, api_ssl_verify=True,
-    )
-    assert config.db_state is False
-    assert config.db_drive is True
-    assert config.state_doc is True
-    assert config.state_anul is True
-    assert config.debug is True
-    assert config.api_ssl_verify is True
+def test_config_ini_example_es_valido():
+    from config import BASE_DIR
+    config = load_config(BASE_DIR / 'config.ini.example')
+    assert config.proveedor == PROVEEDOR_LEGACY

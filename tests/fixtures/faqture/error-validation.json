@@ -1,0 +1,1 @@
+{"statusCode":400,"message":["Serie inválida: debe tener 4 caracteres y prefijo fiscal","datos_del_cliente_o_receptor.Tipo de documento invalido (Catalogo 06)"],"error":"Bad Request"}

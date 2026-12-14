@@ -6,7 +6,6 @@ block_cipher = None
 added_files = [
     ('models', 'models'),
     ('base', 'base'),
-    ('api', 'api'),
     ('gui/templates', 'gui/templates'),
     ('logo.ico', '.'),
 ]
@@ -33,6 +32,19 @@ a = Analysis(
         'pystray._win32',
         'PIL',
         'google-api-python-client',
+        # Módulos del proyecto que se importan de forma diferida
+        'procesos',
+        'dominio',
+        'envio.emisor',
+        'envio.legacy',
+        'envio.faqture',
+        'envio.backend',
+        'gui.tray',
+        'gui.dashboard',
+        'base.comercial.consultas',
+        'base.backup.send_drive',
+        'vendor.faqture_client',
+        'vendor.faqture_client.resources',
     ],
     hookspath=[],
     runtime_hooks=[],

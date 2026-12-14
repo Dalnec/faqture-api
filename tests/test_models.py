@@ -1,6 +1,10 @@
-import pytest
 from datetime import datetime
-from models.comercial.base_models import Venta, DetalleVenta
+
+from dominio import TipoComprobante
+from models.comercial.base_models import DetalleVenta, Venta
+from models.comercial.ventas import (
+    OpcionesVenta, construir_payload, item_exonerado, item_gratuito, item_gravado,
+)
 
 
 def _make_venta(**kwargs):
@@ -23,7 +27,7 @@ def _make_venta(**kwargs):
     v.total_descuentos = kwargs.get('total_descuentos', 0)
     v.igv = kwargs.get('igv', 18.0)
     v.total_gratuito = kwargs.get('total_gratuito', 0)
-    v.sumSubtotales = kwargs.get('sumSubtotales', 100.0)
+    v.suma_subtotales = kwargs.get('suma_subtotales', 100.0)
     v.numero_placa = kwargs.get('numero_placa', None)
     v.total_bolsa_plastica = kwargs.get('total_bolsa_plastica', 0)
     v.codigo_condicion_de_pago = kwargs.get('codigo_condicion_de_pago', 1)
@@ -49,17 +53,19 @@ def _make_detalle(**kwargs):
     )
 
 
-class TestGenerateLista:
-    """Test _generate_lista business logic from ventas.py."""
+class TestConstruirPayload:
+    """Reglas de negocio del JSON de ventas (models/comercial/ventas.py)."""
 
     def _generate(self, ventas, **kwargs):
-        from models.comercial.ventas import _generate_lista
-        return _generate_lista(
-            ventas,
+        opciones = OpcionesVenta(
+            tipo=TipoComprobante.DOCUMENTO,
+            estados=('PENDIENTE',),
+            codigos_sunat=('01', '03'),
             descuento_codigo=kwargs.get('descuento_codigo', '01'),
-            descuento_desc=kwargs.get('descuento_desc', 'Test discount'),
+            descuento_descripcion=kwargs.get('descuento_desc', 'Test discount'),
             redondear_cantidad=kwargs.get('redondear_cantidad', False),
         )
+        return [construir_payload(v, opciones) for v in ventas]
 
     def test_basic_venta_structure(self):
         detalle = _make_detalle()
@@ -68,7 +74,7 @@ class TestGenerateLista:
 
         assert len(result) == 1
         item = result[0]
-        assert item['id_venta'] == 1
+        assert 'id_venta' not in item  # el id interno no viaja en el payload
         assert item['serie_documento'] == 'F001'
         assert item['numero_documento'] == 100
         assert item['codigo_tipo_moneda'] == 'PEN'
@@ -126,7 +132,7 @@ class TestGenerateLista:
         detalle = _make_detalle()
         venta = _make_venta(
             descuentos=10.0,
-            sumSubtotales=100.0,
+            suma_subtotales=100.0,
             detalle_ventas=[detalle],
         )
         result = self._generate([venta], descuento_codigo='03', descuento_desc='Global')
@@ -161,43 +167,57 @@ class TestGenerateLista:
         assert result[0]['items'][0]['cantidad'] == 2.567
 
     def test_multiple_ventas(self):
-        v1 = _make_venta(id_venta=1, detalle_ventas=[_make_detalle()])
-        v2 = _make_venta(id_venta=2, detalle_ventas=[_make_detalle()])
+        v1 = _make_venta(numero_documento=1, detalle_ventas=[_make_detalle()])
+        v2 = _make_venta(numero_documento=2, detalle_ventas=[_make_detalle()])
         result = self._generate([v1, v2])
 
-        assert len(result) == 2
-        assert result[0]['id_venta'] == 1
-        assert result[1]['id_venta'] == 2
+        assert [r['numero_documento'] for r in result] == [1, 2]
+
+    def test_cuota_vence_a_30_dias(self):
+        venta = _make_venta(codigo_condicion_de_pago=2, fecha_venta=datetime(2025, 1, 15, 18, 0),
+                            detalle_ventas=[_make_detalle()])
+        cuota = self._generate([venta])[0]['cuotas'][0]
+        assert cuota['fecha'] == '2025-02-14'
+        assert cuota['monto'] == 118.0
 
 
-class TestDetalleItems:
-    """Test _detalle_items_* functions."""
+class TestAgregarDetalle:
+    def test_acumula_totales_del_detalle(self):
+        venta = Venta()
+        venta.agregar_detalle(_make_detalle(cantidad=2, precio_producto=10, desc_individual=1,
+                                            total_impuestos_bolsa_plastica=0.5, monto_total=19))
+        venta.agregar_detalle(_make_detalle(cantidad=1, precio_producto=5, monto_total=0))
+
+        assert venta.suma_subtotales == 25
+        assert venta.total_descuentos == 1
+        assert venta.total_bolsa_plastica == 0.5
+        assert venta.total_gratuito == 5
+
+
+class TestItemsPorAfectacion:
 
     def test_exonerada(self):
-        from models.comercial.ventas import _detalle_items_exonerada
         deta = _make_detalle(igv=0, precio_producto=50.0, monto_total=100.0, descuento_total=0)
         item = {}
-        result = _detalle_items_exonerada(deta, item)
+        result = item_exonerado(deta, item)
 
         assert result['codigo_tipo_afectacion_igv'] == '20'
         assert result['total_igv'] == 0
         assert result['total_item'] == 100.0
 
     def test_gravado(self):
-        from models.comercial.ventas import _detalle_items_gravado
         deta = _make_detalle(igv=18.0, precio_producto=59.0, monto_total=118.0)
         item = {}
-        result = _detalle_items_gravado(deta, item)
+        result = item_gravado(deta, item)
 
         assert result['codigo_tipo_afectacion_igv'] == '10'
         assert result['total_item'] == 118.0
         assert result['total_igv'] > 0
 
     def test_gratuito(self):
-        from models.comercial.ventas import _detalle_items_gratuito
         deta = _make_detalle(igv=0, precio_producto=50.0, monto_total=0)
         item = {}
-        result = _detalle_items_gratuito(deta, item)
+        result = item_gratuito(deta, item)
 
         assert result['codigo_tipo_precio'] == '02'
         assert result['total_item'] == 0

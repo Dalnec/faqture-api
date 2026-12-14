@@ -29,11 +29,14 @@ DATE_HEADER = 2025-01-01
 DEBUG = False
 
 [API]
+; Proveedor de envío: legacy | faqture
+PROVIDER = legacy
+; Verificar TLS del API (solo legacy; Faqture siempre verifica TLS)
 SSL_VERIFY = False
 
 [BACKEND]
 BACKEND_URL = https://your-faqture-back-url.com
-POLL_INTERVAL = 43200
+POLL_INTERVAL = 300
 
 [CLIENT]
 CLIENT_NAME = Nombre descriptivo del cliente

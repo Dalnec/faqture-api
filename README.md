@@ -4,7 +4,7 @@ Sistema de procesamiento continuo de comprobantes electrónicos (facturas, bolet
 
 ## Requisitos
 
-- Python >= 3.14
+- Python >= 3.12,<3.14
 - PostgreSQL
 - `pg_dump` disponible en PATH (para backups)
 - Credenciales de Google Cloud (opcional, para backup a Drive)
@@ -68,8 +68,32 @@ DEBUG = False
 
 ; Opciones de API externa
 [API]
-SSL_VERIFY = False       ; verificar certificados SSL del API externo
+PROVIDER = legacy        ; proveedor de envío: legacy | faqture
+SSL_VERIFY = False       ; verificar TLS (solo legacy; Faqture siempre verifica TLS)
 ```
+
+## Proveedores de envío
+
+El proveedor se elige con `[API] PROVIDER`. La URL y el token se leen de `comercial.empresa`
+(`efactur_url` y `efactur_empresa`) y se pueden editar en el dashboard, en `/empresa`.
+
+| Proveedor | Configuración y comprobantes |
+|-----------|------------------------------|
+| `legacy` | Usa la URL y el token Bearer existentes. Envía facturas/boletas, notas de venta (tipo 80), notas de crédito, guías y anulaciones. `SSL_VERIFY` controla la verificación TLS. |
+| `faqture` | En `efactur_url`, usa `https://<tenant>.faqture.com/api`; en `efactur_empresa`, el token estático `stk_...`. Envía facturas/boletas, notas de crédito, guías y anulaciones. No soporta notas de venta (tipo 80). El SDK siempre verifica TLS, por lo que `SSL_VERIFY` no aplica. |
+
+Para enviar una anulación con Faqture, la venta debe tener el `external_id` que devolvió Faqture al emitirla. En las guías, el emisor Faqture adapta la placa al campo `vehiculo.numero_de_placa`.
+
+### Estado guardado en la base de datos
+
+`REINTENTAR` no escribe cambios: el registro conserva su estado para volver a procesarse en otro ciclo. En documentos, notas de venta, notas de crédito y guías, tanto `REGISTRADO` como `RECHAZADO` dejan `estado_declaracion = PROCESADO` y guardan la observación; para ventas también se actualiza `external_id` cuando el proveedor devuelve uno. Por eso `PROCESADO` indica que la respuesta se trató, no que SUNAT necesariamente aceptó el comprobante.
+
+| Resultado | Documento o nota de venta (`comercial.ventas`) | Nota de crédito (`comercial.notas_credito_debito`) | Guía (`comercial.guia`) | Anulación (`comercial.ventas`) |
+|-----------|--------------------------------------------------|-----------------------------------------------------|-------------------------|--------------------------------|
+| `REGISTRADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = ANULADO`; `estado_declaracion_anulado = PROCESADO` |
+| `RECHAZADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion_anulado = RECHAZADO` |
+| `NO_ENCONTRADO` | — | — | — | `estado_declaracion = PENDIENTE` para enviar el documento antes de anularlo |
+| `REINTENTAR` | Sin cambios | Sin cambios | Sin cambios | Sin cambios |
 
 ## Uso
 
@@ -93,11 +117,6 @@ El servicio corre en loop continuo ejecutando estos procesos en cada ciclo:
 5. **Guías de remisión** — envía guías
 6. **Backup** — crea backup de la BD (si está habilitado y dentro de la ventana horaria)
 
-### Con Docker
-
-```bash
-docker-compose up
-```
 ## Backup de Base de Datos
 
 El sistema incluye un módulo de backup automático que ejecuta `pg_dump`, comprime el resultado con gzip y opcionalmente lo sube a Google Drive.
@@ -218,99 +237,76 @@ backup()
 
 ## Estructura del proyecto
 
-```
+~~~text
 faqture-api/
-├── main.py                          # Entry point, loop principal
-├── config.py                        # Config dataclass + loader
-├── config.ini                       # Configuración (no versionado)
-├── config.ini.example               # Template de configuración
-├── logger.py                        # Logger con consola coloreada + archivos rotativos
-├── app_info.py                      # Versión y banner de la app
-├── pyproject.toml                   # Dependencias y config pytest
-├── Faqture.spec                     # PyInstaller spec para build Windows
-│
-├── api/
-│   └── api.py                       # ApiClient para enviar comprobantes al API externo
-│
+├── main.py                          # Arranque del servicio y loop
+├── config.py                        # Configuración tipada y carga perezosa
+├── config.ini.example               # Plantilla; copiar a config.ini para ejecutar
+├── dominio.py                       # Comprobante, ResultadoEnvio y estados compartidos
+├── procesos.py                      # Procesador y procesos habilitados por [MAIN]
+├── logger.py                        # Logger de consola y archivos rotativos
+├── app_info.py                      # Versión y banner de la aplicación
+├── pyproject.toml                   # Dependencias y configuración de pytest
+├── Faqture.spec                     # Build de Windows con PyInstaller
+├── envio/
+│   ├── emisor.py                    # Protocolo Emisor y fábrica de proveedores
+│   ├── legacy.py                    # Emisor del API existente
+│   ├── faqture.py                   # Emisor directo a Faqture
+│   └── backend.py                   # Reporte de errores y sincronización de configuración
 ├── base/
 │   ├── backup/
-│   │   ├── backup.py                # Lógica de backup PostgreSQL + Drive
-│   │   └── send_drive.py            # DriveClient para Google Drive
+│   │   ├── backup.py                # Backup PostgreSQL
+│   │   └── send_drive.py            # Subida opcional a Google Drive
 │   └── comercial/
-│       └── db.py                    # Connection pool PostgreSQL + funciones de actualización
-│
-├── models/
-│   └── comercial/
-│       ├── base_models.py           # Clases Venta y DetalleVenta compartidas
-│       ├── ventas.py                # Lectura de documentos (facturas + notas de venta)
-│       ├── models_anulate.py        # Lectura de anulaciones
-│       ├── models_notaCredito.py    # Lectura de notas de crédito/débito
-│       └── models_guiaRemision.py   # Lectura de guías de remisión
-│
-├── updater/
-│   └── updater.py                   # Auto-updater (binario independiente)
-│
-├── installer/
-│   ├── installer.iss                # Script de Inno Setup
-│   └── bin/
-│       └── nssm.exe                 # NSSM (descargado en CI)
-│
-├── .github/
-│   └── workflows/
-│       └── build-release.yml        # CI/CD: build + release
-│
-├── tests/
-│   ├── test_config.py               # Tests de configuración
-│   ├── test_api.py                  # Tests de ApiClient (mocked)
-│   └── test_models.py               # Tests de lógica de negocio (IGV, descuentos, totales)
-│
-└── logs/                            # Logs rotativos (faqture.log, faqture_error.log)
-```
+│       ├── db.py                    # Pool, credenciales y persistencia de resultados
+│       └── consultas.py             # Consultas de solo lectura del dashboard
+├── models/comercial/                # Lectores y construcción de payloads por tipo
+│   ├── base_models.py               # Construcción compartida de datos de venta
+│   ├── ventas.py                    # Facturas, boletas y notas de venta
+│   ├── notas_credito.py
+│   ├── guias.py
+│   └── anulaciones.py
+├── vendor/faqture_client/           # SDK oficial de Faqture incluido en el repositorio
+├── vendor/README.md                 # Origen y versión del SDK
+├── gui/                             # Bandeja del sistema y dashboard web
+├── tests/                           # Pruebas de configuración, modelos y flujo de envío
+├── updater/                         # Auto-updater
+└── installer/                       # Instalador de Windows
+~~~
+
+El archivo config.ini no se versiona. La aplicación busca la configuración junto al ejecutable empaquetado o en la raíz del repositorio durante el desarrollo.
 
 ## Arquitectura
 
-```
-┌─────────────┐     ┌──────────────┐     ┌──────────────┐
-│  PostgreSQL  │────▶│    Models    │────▶│  ApiClient   │────▶ API Externo
-│  (lectura)   │     │  (lectura +  │     │  (requests)  │
-└─────────────┘     │  JSON build) │     └──────────────┘
-                    └──────────────┘
-                           │
-                    ┌──────────────┐
-                    │   DB module  │────▶ PostgreSQL (updates)
-                    │  (pool +     │
-                    │   escritura) │
-                    └──────────────┘
+~~~text
+models/comercial/* ── list[Comprobante] ──▶ Procesador ──▶ Emisor (legacy | faqture)
+       ▲                                      │                    │
+       │                                      │ ResultadoEnvio     ▼
+ PostgreSQL ◀──── base/comercial/db.py ◀──────┘              API de facturación
+~~~
 
-┌─────────────┐     ┌──────────────┐
-│   pg_dump    │────▶│   Backup     │────▶ Google Drive (opcional)
-└─────────────┘     └──────────────┘
-```
-
-### Flujo de documentos
-
-1. Los models consultan PostgreSQL buscando registros con `estado_declaracion = 'PENDIENTE'`
-2. Construyen un JSON con el formato requerido por SUNAT (cabecera + detalle + totales)
-3. `ApiClient` envía el JSON al API externo vía HTTP POST/PUT
-4. Según la respuesta, actualiza el estado a `PROCESADO` o guarda el error
+1. Los lectores de models/comercial consultan pendientes y devuelven list[Comprobante], con tipo, ID de origen, referencia y payload.
+2. Procesador ejecuta los tipos habilitados por [MAIN], obtiene URL y token de comercial.empresa y elige el emisor con [API] PROVIDER.
+3. Cada emisor implementa el protocolo Emisor, envía el comprobante y traduce la respuesta a ResultadoEnvio: REGISTRADO, RECHAZADO, NO_ENCONTRADO o REINTENTAR.
+4. base/comercial/db.py persiste el resultado según el tipo. Los errores clasificados se reportan al backend. El backup PostgreSQL se ejecuta al cierre del ciclo si está habilitado y dentro de la ventana configurada.
 
 ### Connection pooling
 
-`db.py` usa `psycopg2.pool.ThreadedConnectionPool` (1-10 conexiones) con context manager:
+base/comercial/db.py usa psycopg2.pool.ThreadedConnectionPool (1–10 conexiones), inicializado cuando se necesita, con context manager:
 
-```python
+~~~python
 with get_connection() as cnx:
     with cnx.cursor() as cursor:
         cursor.execute("SELECT ...", (param,))
-```
+~~~
 
-El pool se inicializa en `main.py` al arrancar y se cierra con `close_pool()` en el shutdown.
+main.py inicializa el pool al arrancar y lo cierra con close_pool() al detener el servicio.
 
 ## Tests
 
 ```bash
-# Ejecutar todos los tests
-uv run pytest
+# Ejecutar todas las pruebas
+uv run pytest -q
 
 # Con verbosidad
 uv run pytest -v
@@ -319,13 +315,10 @@ uv run pytest -v
 uv run pytest tests/test_models.py
 
 # Ejecutar un test específico
-uv run pytest tests/test_models.py::TestGenerateLista::test_totales_con_igv
+uv run pytest tests/test_models.py::TestConstruirPayload::test_totales_con_igv
 ```
 
-Los tests cubren:
-- **Config** — creación y campos booleanos
-- **API** — callbacks de success/error, manejo de ConnectionError
-- **Models** — generación de JSON con IGV, descuentos, crédito, placa, redondeo
+La suite cubre: configuración, lectores y modelos, persistencia en la base, ciclo de procesos y emisores legacy/Faqture con respuestas simuladas.
 
 ## Dependencias
 

@@ -1,51 +1,74 @@
-class Venta:
-    def __init__(self):
-        self.serie_documento = None
-        self.numero_documento = None
-        self.fecha_venta = None
-        self.nombre_cliente = None
-        self.documento_cliente = None
-        self.direccion_cliente = None
-        self.codigo_cliente = None
-        self.vendedor = None
-        self.total_venta = None
-        self.codigo_tipo_documento = None
-        self.id_venta = None
-        self.codigo_tipo_documento_identidad = None
-        self.forma_pago = None
-        self.punto_venta = None
-        self.descuentos = None
-        self.total_descuentos = None
-        self.igv = None
-        self.total_gratuito = None
-        self.sumSubtotales = None
-        self.numero_placa = None
-        self.total_bolsa_plastica = 0
-        self.codigo_condicion_de_pago = None
-        self.detalle_ventas = []
+"""Estructuras de una venta (factura, boleta o nota de venta) leída de comercial.ventas."""
 
-    def __str__(self):
-        return "{} - {} {}".format(self.codigo_tipo_documento, self.serie_documento, self.detalle_ventas)
+from dataclasses import dataclass, field
+from datetime import datetime
 
 
+@dataclass
 class DetalleVenta:
-    def __init__(self, codigo_producto, nombre_producto, cantidad, precio_producto,
-                 unidad_medida, total_impuestos_bolsa_plastica,
-                 desc_individual, desc_porcentaje, sub_total,
-                 monto_total, igv, igv_descuento, descuento_total):
-        self.codigo_producto = codigo_producto
-        self.nombre_producto = nombre_producto
-        self.cantidad = float(cantidad)
-        self.precio_producto = float(precio_producto)
-        self.unidad_medida = unidad_medida
-        self.total_impuestos_bolsa_plastica = float(total_impuestos_bolsa_plastica)
-        self.desc_individual = float(desc_individual)
-        self.desc_porcentaje = float(desc_porcentaje)
-        self.sub_total = float(sub_total)
-        self.monto_total = float(monto_total)
-        self.igv = float(igv)
-        self.igv_descuento = float(igv_descuento) if igv_descuento else 0.0
-        self.descuento_total = float(descuento_total)
+    codigo_producto: str
+    nombre_producto: str
+    cantidad: float
+    precio_producto: float
+    unidad_medida: str
+    total_impuestos_bolsa_plastica: float
+    desc_individual: float
+    desc_porcentaje: float
+    sub_total: float
+    monto_total: float
+    igv: float
+    igv_descuento: float
+    descuento_total: float
 
-    def __str__(self):
-        return self.nombre_producto
+    def __post_init__(self):
+        # psycopg2 devuelve Decimal: se normaliza todo a float para los cálculos.
+        self.cantidad = float(self.cantidad)
+        self.precio_producto = float(self.precio_producto)
+        self.total_impuestos_bolsa_plastica = float(self.total_impuestos_bolsa_plastica)
+        self.desc_individual = float(self.desc_individual)
+        self.desc_porcentaje = float(self.desc_porcentaje)
+        self.sub_total = float(self.sub_total)
+        self.monto_total = float(self.monto_total)
+        self.igv = float(self.igv)
+        self.igv_descuento = float(self.igv_descuento) if self.igv_descuento else 0.0
+        self.descuento_total = float(self.descuento_total)
+
+
+@dataclass
+class Venta:
+    id_venta: int = 0
+    serie_documento: str = ''
+    numero_documento: int = 0
+    fecha_venta: datetime | None = None
+    codigo_tipo_documento: str = ''
+    codigo_tipo_documento_identidad: str = ''
+    documento_cliente: str = ''
+    nombre_cliente: str = ''
+    direccion_cliente: str = ''
+    total_venta: float = 0.0
+    vendedor: str = ''
+    forma_pago: str = ''
+    punto_venta: str = ''
+    descuentos: float = 0.0
+    igv: float = 0.0
+    codigo_condicion_de_pago: int = 1
+    numero_placa: str | None = None
+    # Acumulados a partir del detalle (ver agregar_detalle)
+    total_bolsa_plastica: float = 0.0
+    total_descuentos: float = 0.0
+    total_gratuito: float = 0.0
+    suma_subtotales: float = 0.0
+    detalle_ventas: list[DetalleVenta] = field(default_factory=list)
+
+    @property
+    def referencia(self) -> str:
+        return f'{self.serie_documento}-{self.numero_documento}'
+
+    def agregar_detalle(self, detalle: DetalleVenta) -> None:
+        self.detalle_ventas.append(detalle)
+        subtotal = detalle.cantidad * detalle.precio_producto
+        self.total_bolsa_plastica += detalle.total_impuestos_bolsa_plastica
+        self.total_descuentos += detalle.desc_individual
+        self.suma_subtotales += subtotal
+        if detalle.monto_total == 0:
+            self.total_gratuito += subtotal

@@ -1,13 +1,15 @@
-import uuid
-from pathlib import Path
+"""Identificador único de esta instalación (se reporta al backend central de monitoreo)."""
 
-CLIENT_ID_FILE = "client_id.txt"
+import uuid
+
+from config import BASE_DIR
+
+CLIENT_ID_FILE = BASE_DIR / 'client_id.txt'
 
 
 def get_client_id() -> str:
-    path = Path(CLIENT_ID_FILE)
-    if path.exists():
-        return path.read_text().strip()
+    if CLIENT_ID_FILE.exists():
+        return CLIENT_ID_FILE.read_text().strip()
     client_id = str(uuid.uuid4())
-    path.write_text(client_id)
+    CLIENT_ID_FILE.write_text(client_id)
     return client_id

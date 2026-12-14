@@ -1,12 +1,16 @@
 import json
-from flask import Flask, render_template, request, redirect, url_for, jsonify
-from base.comercial.db import (
-    check_connection, read_empresa_full, update_empresa, get_connection,
-    read_ventas_list, read_notas_credito_list, read_guias_list, read_anulados_list,
-    update_venta_pgsql, read_venta_payload, read_nota_credito_payload,
-    read_guia_payload, read_venta_by_id,
-    read_empresa_pgsql
+
+from flask import Flask, jsonify, render_template, request
+
+from base.comercial.consultas import (
+    read_anulados_list, read_guia_payload, read_guias_list, read_nota_credito_payload,
+    read_notas_credito_list, read_venta_by_id, read_venta_payload, read_ventas_list,
 )
+from base.comercial.db import (
+    actualizar_credenciales_api, actualizar_estado_venta, get_connection, read_empresa_full,
+)
+from config import get_config
+from dominio import EstadoEnvio
 from logger import get_logger
 
 log = get_logger()
@@ -49,7 +53,7 @@ def empresa_save():
     if not token or not url:
         return render_template('empresa.html', empresa=(token, url, '', ''), saved=False, error='Token y URL son obligatorios')
     try:
-        update_empresa(token, url)
+        actualizar_credenciales_api(token, url)
         return render_template('empresa.html', empresa=(token, url, '', ''), saved=True)
     except Exception as e:
         log.error(f'[DASHBOARD] Error guardando empresa: {e}')
@@ -145,7 +149,7 @@ def api_update_status(doc_id):
     if not nuevo_estado:
         return jsonify({'error': 'Estado requerido'}), 400
     try:
-        update_venta_pgsql(nuevo_estado, '', doc_id)
+        actualizar_estado_venta(doc_id, nuevo_estado)
         return jsonify({'success': True})
     except Exception as e:
         log.error(f'[DASHBOARD] Error actualizando estado: {e}')
@@ -154,27 +158,27 @@ def api_update_status(doc_id):
 
 @app.route('/api/documents/<int:doc_id>/resend', methods=['POST'])
 def api_resend_venta(doc_id):
+    """Vuelve a PENDIENTE una factura/boleta y la envía al instante con el proveedor configurado."""
+    from envio.backend import ReportadorErrores
+    from models.comercial.ventas import leer_documentos
+    from procesos import Procesador
+
     try:
-        from api.api import ApiClient
-        from models.comercial.ventas import leer_db_documentos
-        from base.comercial.db import get_connection
-
-        with get_connection() as cnx:
-            with cnx.cursor() as cursor:
-                cursor.execute(
-                    "UPDATE comercial.ventas SET estado_declaracion = 'PENDIENTE' WHERE id_venta = %s",
-                    (doc_id,)
-                )
-            cnx.commit()
-
-        client = ApiClient()
-        ventas = leer_db_documentos()
-        target = [v for v in ventas if v.get('id_venta') == doc_id]
-        if not target:
+        actualizar_estado_venta(doc_id, 'PENDIENTE')
+        comprobante = next((c for c in leer_documentos() if c.id_origen == doc_id), None)
+        if comprobante is None:
             return jsonify({'error': 'Documento no encontrado en cola de envio'}), 404
 
-        client._send_cpe(target)
-        return jsonify({'success': True, 'message': 'Documento enviado'})
+        config = get_config()
+        procesador = Procesador(config, ReportadorErrores(config.backend_url, config.client_name))
+        emisor = procesador.emisor_actual()
+        if emisor is None:
+            return jsonify({'error': 'Faltan URL o token en la empresa'}), 400
+
+        resultado = procesador.enviar(emisor, comprobante, 'REENVIO')
+        if resultado.estado is not EstadoEnvio.REGISTRADO:
+            return jsonify({'success': False, 'estado': resultado.estado.value, 'error': resultado.error})
+        return jsonify({'success': True, 'estado': resultado.estado.value, 'message': 'Documento enviado'})
     except Exception as e:
         log.error(f'[DASHBOARD] Error reenviando documento: {e}')
         return jsonify({'error': str(e)}), 500

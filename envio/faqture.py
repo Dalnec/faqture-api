@@ -1,0 +1,143 @@
+"""Emisor directo a Faqture usando el SDK oficial (vendor/faqture_client).
+
+La URL es la del tenant con /api (https://<tenant>.faqture.com/api) y el token es estático (stk_...).
+Ambos se guardan en comercial.empresa (efactur_url, efactur_empresa).
+"""
+
+import json
+from typing import Any
+
+from dominio import CategoriaError, Comprobante, EstadoEnvio, ResultadoEnvio, TipoComprobante
+from logger import get_logger
+from vendor.faqture_client import (
+    AnnulmentResult,
+    AuthenticationError,
+    BusinessRuleError,
+    FaqtureClient,
+    FaqtureError,
+    IssueResult,
+    NotFoundError,
+    Outcome,
+    PermissionDeniedError,
+    TransportError,
+    UnexpectedResponseError,
+    ValidationError,
+)
+
+log = get_logger()
+
+TIMEOUT_SEGUNDOS = 60
+_TIPOS_VENTA = (TipoComprobante.DOCUMENTO, TipoComprobante.NOTA_CREDITO)
+_TIPOS_SOPORTADOS = (
+    TipoComprobante.DOCUMENTO,
+    TipoComprobante.NOTA_CREDITO,
+    TipoComprobante.GUIA,
+    TipoComprobante.ANULACION,
+)
+
+
+class EmisorFaqture:
+    nombre = 'faqture'
+
+    def __init__(self, url: str, token: str, cliente: FaqtureClient | None = None):
+        # El SDK siempre verifica TLS: [API] SSL_VERIFY no aplica a este proveedor.
+        self.cliente = cliente or FaqtureClient(url.rstrip('/'), token=token, timeout=TIMEOUT_SEGUNDOS)
+
+    def soporta(self, tipo: TipoComprobante) -> bool:
+        # Las notas de venta (80) no son comprobantes SUNAT; Faqture no las emite.
+        return tipo in _TIPOS_SOPORTADOS
+
+    def enviar(self, comprobante: Comprobante) -> ResultadoEnvio:
+        try:
+            if comprobante.tipo is TipoComprobante.ANULACION:
+                return self._anular(comprobante)
+            if comprobante.tipo is TipoComprobante.GUIA:
+                resultado = self.cliente.dispatches.issue(adaptar_guia(comprobante.payload))
+            else:
+                resultado = self.cliente.documents.issue_safely(comprobante.payload)
+            return _resultado_emision(comprobante, resultado)
+        except FaqtureError as e:
+            return _resultado_error(e)
+        except ValueError as e:
+            # issue_safely exige serie y número explícitos; el SDK valida antes de enviar.
+            return ResultadoEnvio(EstadoEnvio.RECHAZADO, json.dumps({'error': str(e)}),
+                                  error=str(e), categoria_error=CategoriaError.RECHAZO)
+
+    def _anular(self, comprobante: Comprobante) -> ResultadoEnvio:
+        datos = comprobante.payload
+        if not datos.get('external_id'):
+            mensaje = 'La venta no tiene external_id de Faqture: no se puede pedir la baja'
+            return ResultadoEnvio(EstadoEnvio.RECHAZADO, json.dumps({'error': mensaje}),
+                                  error=mensaje, categoria_error=CategoriaError.RECHAZO)
+        resultado = self.cliente.annulments.create(
+            [{'external_id': datos['external_id'], 'reason': datos['motivo']}],
+            reference_date=datos.get('fecha_de_emision'),
+        )
+        return _resultado_anulacion(resultado)
+
+
+def adaptar_guia(payload: dict[str, Any]) -> dict[str, Any]:
+    """Diferencias del formato de guía de Faqture respecto al legacy."""
+    guia = dict(payload)
+    placa = guia.pop('numero_de_placa', None)
+    if placa:
+        # Faqture pide la placa dentro de `vehiculo`, solo letras y números.
+        guia['vehiculo'] = {'numero_de_placa': ''.join(c for c in str(placa) if c.isalnum()).upper()}
+    try:
+        guia['peso_total'] = float(guia['peso_total'])
+    except (KeyError, TypeError, ValueError):
+        pass
+    return guia
+
+
+def _resultado_emision(comprobante: Comprobante, resultado: IssueResult) -> ResultadoEnvio:
+    rechazado = resultado.outcome is Outcome.REJECTED
+    if comprobante.tipo in _TIPOS_VENTA:
+        observacion = (
+            f'{resultado.number};filename:{resultado.filename};'
+            f'estado:{resultado.state_type_description or resultado.outcome.value}'
+        )
+        if rechazado or resultado.response_code:
+            observacion += f';{resultado.response_code or ""} {resultado.response_description or ""}'.rstrip()
+    else:
+        observacion = json.dumps(resultado.raw, default=str)
+
+    if rechazado:
+        return ResultadoEnvio(
+            EstadoEnvio.RECHAZADO, observacion, external_id=resultado.external_id,
+            error=resultado.response_description or 'Rechazado por SUNAT',
+            categoria_error=CategoriaError.RECHAZO,
+        )
+    return ResultadoEnvio(EstadoEnvio.REGISTRADO, observacion, external_id=resultado.external_id)
+
+
+def _resultado_anulacion(resultado: AnnulmentResult) -> ResultadoEnvio:
+    observacion = json.dumps(resultado.raw, default=str)
+    if resultado.outcome is Outcome.REJECTED:
+        return ResultadoEnvio(EstadoEnvio.RECHAZADO, observacion,
+                              error='Baja rechazada por SUNAT', categoria_error=CategoriaError.RECHAZO)
+    return ResultadoEnvio(EstadoEnvio.REGISTRADO, observacion)
+
+
+def _resultado_error(error: FaqtureError) -> ResultadoEnvio:
+    """Traduce las excepciones del SDK: lo corregible se marca, lo temporal se reintenta."""
+    if isinstance(error, (AuthenticationError, PermissionDeniedError)):
+        return ResultadoEnvio.reintentar(CategoriaError.CREDENCIAL, str(error))
+    if isinstance(error, (TransportError, UnexpectedResponseError)):
+        return ResultadoEnvio.reintentar(CategoriaError.CONEXION, str(error))
+    if isinstance(error, NotFoundError) and _es_tenant_inexistente(error):
+        return ResultadoEnvio.reintentar(CategoriaError.CREDENCIAL, f'URL de Faqture incorrecta: {error}')
+
+    detalle: Any = error.errors if isinstance(error, ValidationError) else str(error)
+    cuerpo = {'status': error.status_code, 'message': detalle, 'body': error.body}
+    if not isinstance(error, (ValidationError, BusinessRuleError, NotFoundError)):
+        log.warning(f'[FAQTURE] Error no clasificado: {type(error).__name__}: {error}')
+    return ResultadoEnvio(
+        EstadoEnvio.RECHAZADO, json.dumps(cuerpo, default=str, ensure_ascii=False),
+        error=str(detalle), categoria_error=CategoriaError.RECHAZO,
+    )
+
+
+def _es_tenant_inexistente(error: NotFoundError) -> bool:
+    body = error.body if isinstance(error.body, dict) else {}
+    return 'Empresa no registrada' in str(body.get('message', ''))

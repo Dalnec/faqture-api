@@ -3,6 +3,8 @@ import os
 import sys
 from logging.handlers import RotatingFileHandler
 
+from config import BASE_DIR
+
 try:
     import colorama
     colorama.init()
@@ -20,7 +22,7 @@ COLORS = {
     'RESET':    '\033[0m',
 }
 
-LOG_DIR = 'logs'
+LOG_DIR = BASE_DIR / 'logs'
 LOG_FORMAT = '%(asctime)s [%(levelname)-8s] [%(module)s:%(lineno)d] %(message)s'
 LOG_DATE = '%Y-%m-%d %H:%M:%S'
 LOG_MAX_BYTES = 5 * 1024 * 1024   # 5 MB

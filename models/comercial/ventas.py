@@ -1,11 +1,20 @@
-import time
+"""Facturas, boletas y notas de venta: lectura desde comercial.ventas y armado del JSON."""
+
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
 from base.comercial.db import get_connection
-from config import CONFIG
-from models.comercial.base_models import Venta, DetalleVenta
+from config import get_config
+from dominio import Comprobante, TipoComprobante
+from models.comercial.base_models import DetalleVenta, Venta
 
-date_header = CONFIG.date_header
+MONEDA = 'PEN'
+DIAS_CREDITO = 30
+CONDICION_CREDITO = 2
+TASA_IGV = 1.18
 
-SQL_HEADER = """
+SQL_CABECERA = """
     SELECT DISTINCT
         V.id_venta,
         V.num_serie,
@@ -36,7 +45,7 @@ SQL_HEADER = """
     ORDER BY V.fecha_hora
 """
 
-SQL_DETAIL = """
+SQL_DETALLE = """
     SELECT
         P.codigo_producto codigo,
         DV.descripcion,
@@ -57,217 +66,292 @@ SQL_DETAIL = """
 """
 
 
-def leer_db(filtro_estados, filtro_sunat, descuento_codigo, descuento_desc, redondear_cantidad=False):
+@dataclass(frozen=True)
+class OpcionesVenta:
+    """Diferencias entre documentos SUNAT y notas de venta."""
+    tipo: TipoComprobante
+    estados: tuple[str, ...]
+    codigos_sunat: tuple[str, ...]
+    descuento_codigo: str
+    descuento_descripcion: str
+    redondear_cantidad: bool = False
+
+
+DOCUMENTOS = OpcionesVenta(
+    tipo=TipoComprobante.DOCUMENTO,
+    estados=('PENDIENTE', 'ANULADO'),
+    codigos_sunat=('01', '03'),
+    descuento_codigo='01',
+    descuento_descripcion='Descuentos que no afectan la base imponible del IGV/IVAP',
+)
+
+NOTAS_VENTA = OpcionesVenta(
+    tipo=TipoComprobante.NOTA_VENTA,
+    estados=('NO DECLARAR',),
+    codigos_sunat=('80',),
+    descuento_codigo='00',
+    descuento_descripcion='Descuento Lineal',
+    redondear_cantidad=True,
+)
+
+
+# --------------------------------------------------------------------------- lectura
+
+def leer_documentos() -> list[Comprobante]:
+    return leer_ventas(DOCUMENTOS)
+
+
+def leer_notas_venta() -> list[Comprobante]:
+    return leer_ventas(NOTAS_VENTA)
+
+
+def leer_ventas(opciones: OpcionesVenta, desde: str | None = None) -> list[Comprobante]:
+    desde = desde or get_config().date_header
+    return [
+        Comprobante(
+            tipo=opciones.tipo,
+            id_origen=int(venta.id_venta),
+            referencia=venta.referencia,
+            payload=construir_payload(venta, opciones),
+        )
+        for venta in consultar_ventas(opciones, desde)
+    ]
+
+
+def consultar_ventas(opciones: OpcionesVenta, desde: str) -> list[Venta]:
+    ventas = []
     with get_connection() as cnx:
         with cnx.cursor() as cursor:
-            cursor.execute(SQL_HEADER, (list(filtro_estados), list(filtro_sunat), date_header))
-            lista_ventas = []
-
-            for row in cursor.fetchall():
-                venta = Venta()
-                venta.id_venta = row[0]
-                venta.serie_documento = row[1]
-                venta.numero_documento = row[2]
-                venta.fecha_venta = row[3]
-                venta.codigo_tipo_documento = row[4]
-                venta.codigo_tipo_documento_identidad = row[5]
-                venta.documento_cliente = row[6]
-                venta.nombre_cliente = row[7]
-                venta.direccion_cliente = row[8] if row[8] is not None else ''
-                venta.total_venta = float(row[9])
-                venta.vendedor = row[10]
-                venta.forma_pago = row[11]
-                venta.punto_venta = row[12]
-                venta.descuentos = float(row[13])
-                venta.igv = float(row[14])
-                venta.codigo_condicion_de_pago = row[15]
-                venta.total_bolsa_plastica = 0
-                venta.total_descuentos = 0
-                venta.total_gratuito = 0
-                venta.sumSubtotales = 0
-                venta.numero_placa = row[16]
-
-                cursor.execute(SQL_DETAIL, (venta.id_venta,))
-                for deta in cursor.fetchall():
-                    venta.detalle_ventas.append(
-                        DetalleVenta(deta[0], deta[1], deta[2], deta[3], "UND", deta[4],
-                                     deta[5], deta[6], deta[7], deta[8], deta[9], deta[10], deta[11])
-                    )
-                    venta.total_bolsa_plastica += float(deta[4])
-                    venta.total_descuentos += float(deta[5])
-                    venta.sumSubtotales += float(deta[2]) * float(deta[3])
-                    if deta[8] == 0:
-                        venta.total_gratuito += float(deta[2]) * float(deta[3])
-
-                lista_ventas.append(venta)
-
-    return _generate_lista(lista_ventas, descuento_codigo, descuento_desc, redondear_cantidad)
+            cursor.execute(SQL_CABECERA, (list(opciones.estados), list(opciones.codigos_sunat), desde))
+            for fila in cursor.fetchall():
+                venta = _venta_desde_fila(fila)
+                cursor.execute(SQL_DETALLE, (venta.id_venta,))
+                for fila_detalle in cursor.fetchall():
+                    venta.agregar_detalle(_detalle_desde_fila(fila_detalle))
+                ventas.append(venta)
+    return ventas
 
 
-def leer_db_documentos():
-    return leer_db(
-        filtro_estados=('PENDIENTE', 'ANULADO'),
-        filtro_sunat=('01', '03'),
-        descuento_codigo='01',
-        descuento_desc="Descuentos que no afectan la base imponible del IGV/IVAP",
+def _venta_desde_fila(fila) -> Venta:
+    return Venta(
+        id_venta=fila[0],
+        serie_documento=fila[1],
+        numero_documento=fila[2],
+        fecha_venta=fila[3],
+        codigo_tipo_documento=fila[4],
+        codigo_tipo_documento_identidad=fila[5],
+        documento_cliente=fila[6],
+        nombre_cliente=fila[7],
+        direccion_cliente=fila[8] or '',
+        total_venta=float(fila[9]),
+        vendedor=fila[10],
+        forma_pago=fila[11],
+        punto_venta=fila[12],
+        descuentos=float(fila[13]),
+        igv=float(fila[14]),
+        codigo_condicion_de_pago=fila[15],
+        numero_placa=fila[16],
     )
 
 
-def leer_db_notas():
-    return leer_db(
-        filtro_estados=('NO DECLARAR',),
-        filtro_sunat=('80',),
-        descuento_codigo='00',
-        descuento_desc="Descuento Lineal",
-        redondear_cantidad=True,
+def _detalle_desde_fila(fila) -> DetalleVenta:
+    return DetalleVenta(
+        codigo_producto=fila[0],
+        nombre_producto=fila[1],
+        cantidad=fila[2],
+        precio_producto=fila[3],
+        unidad_medida='UND',
+        total_impuestos_bolsa_plastica=fila[4],
+        desc_individual=fila[5],
+        desc_porcentaje=fila[6],
+        sub_total=fila[7],
+        monto_total=fila[8],
+        igv=fila[9],
+        igv_descuento=fila[10],
+        descuento_total=fila[11],
     )
 
 
-def _generate_lista(ventas, descuento_codigo, descuento_desc, redondear_cantidad):
-    header_dics = []
-    for venta in ventas:
-        codigo_tipo_moneda = 'PEN'
-        header_dic = {}
+# --------------------------------------------------------------------------- payload
 
-        header_dic['id_venta'] = int(venta.id_venta)
-        header_dic['informacion_adicional'] = "Forma de pago:" + venta.forma_pago + "|Caja: " + venta.punto_venta
-        header_dic['serie_documento'] = venta.serie_documento
-        header_dic['numero_documento'] = int(venta.numero_documento)
-        header_dic['fecha_de_emision'] = venta.fecha_venta.strftime('%Y-%m-%d')
-        header_dic['hora_de_emision'] = venta.fecha_venta.strftime('%H:%M:%S')
-        header_dic['codigo_tipo_operacion'] = '0101'
-        header_dic['codigo_tipo_documento'] = venta.codigo_tipo_documento
-        header_dic['codigo_tipo_moneda'] = codigo_tipo_moneda
-        header_dic['fecha_de_vencimiento'] = venta.fecha_venta.strftime('%Y-%m-%d')
-        header_dic['numero_orden_de_compra'] = ''
+def construir_payload(venta: Venta, opciones: OpcionesVenta) -> dict[str, Any]:
+    """JSON del comprobante en el formato de la API (snake_case en español)."""
+    fecha = venta.fecha_venta.strftime('%Y-%m-%d')
+    payload: dict[str, Any] = {
+        'informacion_adicional': f'Forma de pago:{venta.forma_pago}|Caja: {venta.punto_venta}',
+        'serie_documento': venta.serie_documento,
+        'numero_documento': int(venta.numero_documento),
+        'fecha_de_emision': fecha,
+        'hora_de_emision': venta.fecha_venta.strftime('%H:%M:%S'),
+        'codigo_tipo_operacion': '0101',
+        'codigo_tipo_documento': venta.codigo_tipo_documento,
+        'codigo_tipo_moneda': MONEDA,
+        'fecha_de_vencimiento': fecha,
+        'numero_orden_de_compra': '',
+        'datos_del_cliente_o_receptor': _cliente(venta),
+        'codigo_condicion_de_pago': '01',
+    }
 
-        datos_del_cliente = {}
-        datos_del_cliente['codigo_tipo_documento_identidad'] = venta.codigo_tipo_documento_identidad
-        datos_del_cliente['numero_documento'] = venta.documento_cliente
-        datos_del_cliente['apellidos_y_nombres_o_razon_social'] = venta.nombre_cliente
-        datos_del_cliente['codigo_pais'] = 'PE'
-        datos_del_cliente['ubigeo'] = ""
-        datos_del_cliente['direccion'] = venta.direccion_cliente
-        datos_del_cliente['correo_electronico'] = ''
-        datos_del_cliente['telefono'] = ''
-        header_dic['datos_del_cliente_o_receptor'] = datos_del_cliente
+    if venta.codigo_condicion_de_pago == CONDICION_CREDITO:
+        payload['codigo_condicion_de_pago'] = '02'
+        payload['cuotas'] = [_cuota_unica(venta)]
 
-        header_dic['codigo_condicion_de_pago'] = '01'
-        if venta.codigo_condicion_de_pago == 2:
-            header_dic['codigo_condicion_de_pago'] = '02'
-            fecha_pago = time.strptime(venta.fecha_venta.strftime('%Y-%m-%d'), '%Y-%m-%d')
-            fecha_pago = time.mktime(fecha_pago) + 2592000
-            fecha_pago = time.localtime(fecha_pago)
-            fecha_pago = time.strftime("%Y-%m-%d", fecha_pago)
-            cuotas = [{'fecha': fecha_pago, 'codigo_tipo_moneda': codigo_tipo_moneda, 'monto': venta.total_venta + venta.igv}]
-            header_dic['cuotas'] = cuotas
+    if venta.descuentos != 0:
+        payload['descuentos'] = [_descuento_global(venta, opciones)]
 
-        if venta.descuentos != 0:
-            descuentosT = {
-                'codigo': descuento_codigo,
-                'descripcion': descuento_desc,
-                'factor': round(venta.descuentos / venta.sumSubtotales, 5),
-                'monto': round(venta.descuentos, 2),
-                'base': round(venta.sumSubtotales, 2),
-            }
-            header_dic['descuentos'] = [descuentosT]
-
-        datos_totales = {}
-        if venta.descuentos != 0:
-            datos_totales['total_descuentos'] = round(venta.total_descuentos + venta.descuentos, 2)
-            datos_totales['subtotal_venta'] = venta.total_venta + venta.descuentos - venta.total_bolsa_plastica
-        datos_totales['total_exportacion'] = 0.00
-        datos_totales['total_operaciones_gravadas'] = 0.00 if venta.igv == 0 else venta.total_venta + venta.descuentos
-        datos_totales['total_operaciones_inafectas'] = 0.00
-        datos_totales['total_operaciones_exoneradas'] = venta.total_venta + venta.descuentos - venta.total_bolsa_plastica if venta.igv == 0 else 0.00
-        datos_totales['total_operaciones_gratuitas'] = round(venta.total_gratuito, 2)
-        datos_totales['total_impuestos_bolsa_plastica'] = venta.total_bolsa_plastica
-        datos_totales['total_igv'] = 0.00 if venta.igv == 0 else venta.igv
-        datos_totales['total_impuestos'] = 0.00 if venta.igv == 0 else venta.igv + venta.total_bolsa_plastica
-        datos_totales['total_valor'] = venta.total_venta if venta.descuentos == 0 else venta.total_venta + venta.descuentos
-        datos_totales['total_venta'] = venta.total_venta + venta.igv
-        header_dic['totales'] = datos_totales
-
-        lista_items = []
-        cont = 0
-        for deta in venta.detalle_ventas:
-            item = {}
-            item['codigo_interno'] = deta.codigo_producto
-            item['descripcion'] = deta.nombre_producto
-            item['codigo_producto_sunat'] = ''
-            item['unidad_de_medida'] = 'NIU'
-            item['cantidad'] = round(deta.cantidad, 2) if redondear_cantidad else deta.cantidad
-            item['codigo_tipo_precio'] = '01'
-            item['precio_unitario'] = deta.precio_producto
-
-            if cont == 0 and venta.numero_placa:
-                item['datos_adicionales'] = _datos_adicionales(venta.numero_placa)
-                cont += 1
-
-            if deta.desc_individual != 0 and deta.monto_total != 0:
-                item['precio_unitario'] = deta.precio_producto - (deta.desc_individual / round(deta.cantidad, 2))
-                descuentos = {
-                    'codigo': descuento_codigo,
-                    'descripcion': descuento_desc,
-                    'factor': deta.desc_porcentaje / 100,
-                    'monto': deta.desc_individual,
-                    'base': deta.sub_total,
-                }
-                item['descuentos'] = [descuentos]
-
-            if deta.igv == 0 and deta.precio_producto != 0 and deta.monto_total != 0:
-                lista_items.append(_detalle_items_exonerada(deta, item))
-            elif deta.igv != 0 and deta.precio_producto != 0 and deta.monto_total != 0:
-                lista_items.append(_detalle_items_gravado(deta, item))
-            else:
-                lista_items.append(_detalle_items_gratuito(deta, item))
-
-        header_dic['items'] = lista_items
-        header_dics.append(header_dic)
-
-    return header_dics
+    payload['totales'] = _totales(venta)
+    payload['items'] = _items(venta, opciones)
+    return payload
 
 
-def _detalle_items_exonerada(deta, item):
-    item["valor_unitario"] = deta.precio_producto
-    item['codigo_tipo_afectacion_igv'] = '20'
-    item['total_base_igv'] = deta.monto_total if deta.descuento_total == 0 else (deta.cantidad * deta.precio_producto)
-    item['porcentaje_igv'] = 18
-    item['total_igv'] = 0
-    item['total_impuestos_bolsa_plastica'] = deta.total_impuestos_bolsa_plastica
-    item['total_impuestos'] = 0
-    item['total_valor_item'] = deta.monto_total if deta.descuento_total == 0 else (deta.cantidad * deta.precio_producto)
-    item['total_item'] = deta.monto_total if deta.descuento_total == 0 else (deta.cantidad * deta.precio_producto)
+def _cliente(venta: Venta) -> dict[str, Any]:
+    return {
+        'codigo_tipo_documento_identidad': venta.codigo_tipo_documento_identidad,
+        'numero_documento': venta.documento_cliente,
+        'apellidos_y_nombres_o_razon_social': venta.nombre_cliente,
+        'codigo_pais': 'PE',
+        'ubigeo': '',
+        'direccion': venta.direccion_cliente,
+        'correo_electronico': '',
+        'telefono': '',
+    }
+
+
+def _cuota_unica(venta: Venta) -> dict[str, Any]:
+    vencimiento = venta.fecha_venta.date() + timedelta(days=DIAS_CREDITO)
+    return {
+        'fecha': vencimiento.strftime('%Y-%m-%d'),
+        'codigo_tipo_moneda': MONEDA,
+        'monto': venta.total_venta + venta.igv,
+    }
+
+
+def _descuento_global(venta: Venta, opciones: OpcionesVenta) -> dict[str, Any]:
+    return {
+        'codigo': opciones.descuento_codigo,
+        'descripcion': opciones.descuento_descripcion,
+        'factor': round(venta.descuentos / venta.suma_subtotales, 5),
+        'monto': round(venta.descuentos, 2),
+        'base': round(venta.suma_subtotales, 2),
+    }
+
+
+def _totales(venta: Venta) -> dict[str, Any]:
+    gravada = venta.igv != 0
+    con_descuento = venta.descuentos != 0
+    valor_venta = venta.total_venta + venta.descuentos
+
+    totales: dict[str, Any] = {}
+    if con_descuento:
+        totales['total_descuentos'] = round(venta.total_descuentos + venta.descuentos, 2)
+        totales['subtotal_venta'] = valor_venta - venta.total_bolsa_plastica
+    totales.update({
+        'total_exportacion': 0.00,
+        'total_operaciones_gravadas': valor_venta if gravada else 0.00,
+        'total_operaciones_inafectas': 0.00,
+        'total_operaciones_exoneradas': 0.00 if gravada else valor_venta - venta.total_bolsa_plastica,
+        'total_operaciones_gratuitas': round(venta.total_gratuito, 2),
+        'total_impuestos_bolsa_plastica': venta.total_bolsa_plastica,
+        'total_igv': venta.igv if gravada else 0.00,
+        'total_impuestos': venta.igv + venta.total_bolsa_plastica if gravada else 0.00,
+        'total_valor': valor_venta if con_descuento else venta.total_venta,
+        'total_venta': venta.total_venta + venta.igv,
+    })
+    return totales
+
+
+def _items(venta: Venta, opciones: OpcionesVenta) -> list[dict[str, Any]]:
+    items = []
+    for indice, detalle in enumerate(venta.detalle_ventas):
+        item = _item_base(detalle, opciones)
+        if indice == 0 and venta.numero_placa:
+            item['datos_adicionales'] = _datos_adicionales(venta.numero_placa)
+        items.append(_completar_por_afectacion(detalle, item))
+    return items
+
+
+def _item_base(detalle: DetalleVenta, opciones: OpcionesVenta) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        'codigo_interno': detalle.codigo_producto,
+        'descripcion': detalle.nombre_producto,
+        'codigo_producto_sunat': '',
+        'unidad_de_medida': 'NIU',
+        'cantidad': round(detalle.cantidad, 2) if opciones.redondear_cantidad else detalle.cantidad,
+        'codigo_tipo_precio': '01',
+        'precio_unitario': detalle.precio_producto,
+    }
+    if detalle.desc_individual != 0 and detalle.monto_total != 0:
+        item['precio_unitario'] = detalle.precio_producto - (detalle.desc_individual / round(detalle.cantidad, 2))
+        item['descuentos'] = [{
+            'codigo': opciones.descuento_codigo,
+            'descripcion': opciones.descuento_descripcion,
+            'factor': detalle.desc_porcentaje / 100,
+            'monto': detalle.desc_individual,
+            'base': detalle.sub_total,
+        }]
     return item
 
 
-def _detalle_items_gravado(deta, item):
-    item["valor_unitario"] = round((deta.precio_producto - deta.igv), 2)
-    item['codigo_tipo_afectacion_igv'] = '10'
-    item['total_base_igv'] = round(deta.monto_total / 1.18, 2)
-    item['porcentaje_igv'] = 18
-    item['total_igv'] = round(deta.monto_total - (deta.monto_total / 1.18), 2)
-    item['total_impuestos_bolsa_plastica'] = deta.total_impuestos_bolsa_plastica
-    item['total_impuestos'] = round(deta.monto_total - (deta.monto_total / 1.18), 2)
-    item['total_valor_item'] = round(deta.monto_total / 1.18, 2)
-    item['total_item'] = deta.monto_total
+def _completar_por_afectacion(detalle: DetalleVenta, item: dict[str, Any]) -> dict[str, Any]:
+    """Exonerado (20), gravado (10) o gratuito (21) según IGV, precio y monto del ítem."""
+    es_oneroso = detalle.precio_producto != 0 and detalle.monto_total != 0
+    if es_oneroso and detalle.igv == 0:
+        return item_exonerado(detalle, item)
+    if es_oneroso:
+        return item_gravado(detalle, item)
+    return item_gratuito(detalle, item)
+
+
+def item_exonerado(detalle: DetalleVenta, item: dict[str, Any]) -> dict[str, Any]:
+    total = detalle.monto_total if detalle.descuento_total == 0 else detalle.cantidad * detalle.precio_producto
+    item.update({
+        'valor_unitario': detalle.precio_producto,
+        'codigo_tipo_afectacion_igv': '20',
+        'total_base_igv': total,
+        'porcentaje_igv': 18,
+        'total_igv': 0,
+        'total_impuestos_bolsa_plastica': detalle.total_impuestos_bolsa_plastica,
+        'total_impuestos': 0,
+        'total_valor_item': total,
+        'total_item': total,
+    })
     return item
 
 
-def _detalle_items_gratuito(deta, item):
-    item["valor_unitario"] = 0
-    item['codigo_tipo_precio'] = '02'
-    item['precio_unitario'] = deta.precio_producto
-    item['codigo_tipo_afectacion_igv'] = '21'
-    item['total_base_igv'] = deta.cantidad * deta.precio_producto if deta.igv == 0 else round(deta.cantidad * deta.precio_producto / 1.18, 2)
-    item['porcentaje_igv'] = 18
-    item['total_igv'] = 0 if deta.igv == 0 else round(deta.monto_total - (deta.monto_total / 1.18), 2)
-    item['total_impuestos_bolsa_plastica'] = deta.total_impuestos_bolsa_plastica
-    item['total_impuestos'] = 0
-    item['total_valor_item'] = deta.sub_total
-    item['total_item'] = 0
+def item_gravado(detalle: DetalleVenta, item: dict[str, Any]) -> dict[str, Any]:
+    base = round(detalle.monto_total / TASA_IGV, 2)
+    igv = round(detalle.monto_total - (detalle.monto_total / TASA_IGV), 2)
+    item.update({
+        'valor_unitario': round(detalle.precio_producto - detalle.igv, 2),
+        'codigo_tipo_afectacion_igv': '10',
+        'total_base_igv': base,
+        'porcentaje_igv': 18,
+        'total_igv': igv,
+        'total_impuestos_bolsa_plastica': detalle.total_impuestos_bolsa_plastica,
+        'total_impuestos': igv,
+        'total_valor_item': base,
+        'total_item': detalle.monto_total,
+    })
     return item
 
 
-def _datos_adicionales(numero_placa):
-    return [{'codigo': "5010", 'descripcion': "Numero de Placa", 'valor': numero_placa}]
+def item_gratuito(detalle: DetalleVenta, item: dict[str, Any]) -> dict[str, Any]:
+    valor_referencial = detalle.cantidad * detalle.precio_producto
+    item.update({
+        'valor_unitario': 0,
+        'codigo_tipo_precio': '02',
+        'precio_unitario': detalle.precio_producto,
+        'codigo_tipo_afectacion_igv': '21',
+        'total_base_igv': valor_referencial if detalle.igv == 0 else round(valor_referencial / TASA_IGV, 2),
+        'porcentaje_igv': 18,
+        'total_igv': 0 if detalle.igv == 0 else round(detalle.monto_total - (detalle.monto_total / TASA_IGV), 2),
+        'total_impuestos_bolsa_plastica': detalle.total_impuestos_bolsa_plastica,
+        'total_impuestos': 0,
+        'total_valor_item': detalle.sub_total,
+        'total_item': 0,
+    })
+    return item
+
+
+def _datos_adicionales(numero_placa: str) -> list[dict[str, str]]:
+    return [{'codigo': '5010', 'descripcion': 'Numero de Placa', 'valor': numero_placa}]
