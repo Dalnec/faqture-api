@@ -97,5 +97,7 @@ jobs:
         with:
           name: Faqture v${{ steps.version.outputs.VERSION }}
           generate_release_notes: true
+          # Tags con guion (v2.0.1-rc1) salen como prerelease: los updaters solo instalan "latest".
+          prerelease: ${{ contains(steps.version.outputs.VERSION, '-') }}
           files: |
             installer/dist/*.exe

@@ -54,5 +54,6 @@ Al agregar un tipo de comprobante:
 
 - Releases are tag-driven: pushing a `v*` tag runs `.github/workflows/build-release.yml` on Windows, which `sed`-injects the version/build date into `app_info.py`, builds `faqture.exe` (via `Faqture.spec`) and `updater.exe`, and compiles the Inno Setup installer (`installer/installer.iss`) that installs to `C:\Program Files\Faqture\` and registers the Windows service `FaqtureServicio` via NSSM.
 - The CI `sed` matches the literal defaults in `app_info.py` (`"1.3.0"`, `"2026-06-27"`). If you change those defaults, update the workflow's patterns too, and keep `pyproject.toml`'s version in sync.
+- `installer/installer.iss` writes `config.ini` key by key (`EscribirClave`), pre-filling the wizard from an existing file; in silent mode (the updater runs `/VERYSILENT`) it never changes an existing value, only adds missing keys. When you add a key to `config.py:load_config`, add it to the wizard and to `GuardarConfig` too. The installer writes ANSI, so `config.py` decodes UTF-8 and falls back to cp1252.
 - New data directories/templates must be added to `added_files` in `Faqture.spec`, and new runtime-imported packages to `hiddenimports`, or the frozen exe will miss them.
 - `updater/updater.py` is a standalone binary that polls GitHub Releases (`Dalnec/faqture-api`) and silently installs new versions.

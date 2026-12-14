@@ -56,6 +56,15 @@ class Config:
     client_name: str = ''
 
 
+def _leer_texto(path: Path) -> str:
+    """El instalador de Windows escribe config.ini en ANSI (cp1252); a mano suele ser UTF-8."""
+    datos = path.read_bytes()
+    try:
+        return datos.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return datos.decode('cp1252')
+
+
 def load_config(path: Path | str = CONFIG_FILE) -> Config:
     """Lee config.ini y devuelve un Config. Falla con un mensaje claro si falta algo."""
     path = Path(path)
@@ -64,7 +73,7 @@ def load_config(path: Path | str = CONFIG_FILE) -> Config:
 
     # Acepta comentarios al final de la línea ('VALOR ; comentario'), como en el README.
     ini = configparser.ConfigParser(inline_comment_prefixes=(';',))
-    ini.read(path, encoding='utf-8')
+    ini.read_string(_leer_texto(path))
 
     proveedor = ini.get('API', 'PROVIDER', fallback=PROVEEDOR_LEGACY).strip().lower()
     if proveedor not in PROVEEDORES:

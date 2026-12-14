@@ -93,3 +93,15 @@ def test_config_ini_example_es_valido():
     from config import BASE_DIR
     config = load_config(BASE_DIR / 'config.ini.example')
     assert config.proveedor == PROVEEDOR_LEGACY
+
+
+def test_lee_config_en_ansi_como_lo_escribe_el_instalador(tmp_path):
+    ruta = tmp_path / 'config.ini'
+    ruta.write_bytes((INI_MINIMO + '\n[CLIENT]\nCLIENT_NAME=Botica Niño\n').encode('cp1252'))
+    assert load_config(ruta).client_name == 'Botica Niño'
+
+
+def test_lee_config_utf8_con_bom(tmp_path):
+    ruta = tmp_path / 'config.ini'
+    ruta.write_bytes((INI_MINIMO + '\n[CLIENT]\nCLIENT_NAME=Botica Niño\n').encode('utf-8-sig'))
+    assert load_config(ruta).client_name == 'Botica Niño'

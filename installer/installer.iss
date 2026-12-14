@@ -80,6 +80,10 @@ Type: files; Name: "{app}\service.log"
 Type: files; Name: "{app}\updater.log"
 
 [Code]
+const
+  // Valor que devuelve GetIniString cuando la clave no existe en config.ini.
+  CLAVE_FALTANTE = '<<faltante>>';
+
 var
   // DB connection page
   DBPage: TInputQueryWizardPage;
@@ -98,8 +102,156 @@ var
   OptPage: TInputQueryWizardPage;
   DebugCheck: TNewCheckBox;
   SSLCheck: TNewCheckBox;
+  ProveedorLabel: TNewStaticText;
+  ProveedorLegacy: TNewRadioButton;
+  ProveedorFaqture: TNewRadioButton;
+  // Backend (monitoreo central) page
+  BackendPage: TInputQueryWizardPage;
   // Final page
   StartServiceCheck: TNewCheckBox;
+  // config.ini existente ya cargado en las páginas (instalación sobre una anterior)
+  ConfigCargado: Boolean;
+
+{ ---------------------------------------------------------------- config.ini }
+
+function ConfigPath: String;
+begin
+  Result := ExpandConstant('{app}\config.ini');
+end;
+
+function BoolToStr(Value: Boolean): String;
+begin
+  if Value then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function IniTexto(const Seccion, Clave, Default: String): String;
+begin
+  Result := GetIniString(Seccion, Clave, CLAVE_FALTANTE, ConfigPath);
+  if Result = CLAVE_FALTANTE then
+    Result := Default
+  else
+    Result := Trim(Result);
+end;
+
+function IniBool(const Seccion, Clave: String; Default: Boolean): Boolean;
+var
+  Valor: String;
+begin
+  Valor := Lowercase(IniTexto(Seccion, Clave, ''));
+  if Valor = '' then
+    Result := Default
+  else
+    Result := (Valor = 'true') or (Valor = '1') or (Valor = 'yes') or (Valor = 'on');
+end;
+
+{ Escribe una clave sin tocar el resto del archivo (claves extra y comentarios se conservan).
+  En una actualización silenciosa (updater) nunca cambia un valor que el cliente ya tiene:
+  solo agrega las claves nuevas con su valor por defecto. }
+procedure EscribirClave(const Seccion, Clave, Valor: String);
+begin
+  if WizardSilent and (GetIniString(Seccion, Clave, CLAVE_FALTANTE, ConfigPath) <> CLAVE_FALTANTE) then
+    exit;
+  SetIniString(Seccion, Clave, Valor, ConfigPath);
+end;
+
+{ Instalación sobre una anterior: muestra en las páginas los valores actuales de config.ini. }
+procedure CargarConfigExistente;
+begin
+  if ConfigCargado or not FileExists(ConfigPath) then
+    exit;
+  ConfigCargado := True;
+
+  DBPage.Values[0] := IniTexto('BASE', 'DB_HOST', DBPage.Values[0]);
+  DBPage.Values[1] := IniTexto('BASE', 'DB_PORT', DBPage.Values[1]);
+  DBPage.Values[2] := IniTexto('BASE', 'DB_NAME', DBPage.Values[2]);
+  DBPage.Values[3] := IniTexto('BASE', 'DB_USER', DBPage.Values[3]);
+  DBPage.Values[4] := IniTexto('BASE', 'DB_PASS', DBPage.Values[4]);
+
+  BackupPage.Values[0] := IniTexto('BACKUP', 'BU_NAME', BackupPage.Values[0]);
+  BackupPage.Values[1] := IniTexto('BACKUP', 'BU_TIME', BackupPage.Values[1]);
+  BackupPage.Values[2] := IniTexto('BACKUP', 'BU_TIME2', BackupPage.Values[2]);
+  BackupEnabled.Checked := IniBool('BACKUP', 'BU_STATE', BackupEnabled.Checked);
+  BackupDrive.Checked := IniBool('BACKUP', 'BU_DRIVE', BackupDrive.Checked);
+
+  ProcDocCheck.Checked := IniBool('MAIN', 'M_DOC', ProcDocCheck.Checked);
+  ProcAnulCheck.Checked := IniBool('MAIN', 'M_ANUL', ProcAnulCheck.Checked);
+  ProcNcrediCheck.Checked := IniBool('MAIN', 'M_NCREDI', ProcNcrediCheck.Checked);
+  ProcNventasCheck.Checked := IniBool('MAIN', 'M_NVENTAS', ProcNventasCheck.Checked);
+  ProcGuiaCheck.Checked := IniBool('MAIN', 'M_GUIA', ProcGuiaCheck.Checked);
+
+  OptPage.Values[0] := IniTexto('MODELS', 'DATE_HEADER', OptPage.Values[0]);
+  DebugCheck.Checked := IniBool('APP', 'DEBUG', DebugCheck.Checked);
+  SSLCheck.Checked := IniBool('API', 'SSL_VERIFY', SSLCheck.Checked);
+  if Lowercase(IniTexto('API', 'PROVIDER', 'legacy')) = 'faqture' then
+    ProveedorFaqture.Checked := True
+  else
+    ProveedorLegacy.Checked := True;
+
+  BackendPage.Values[0] := IniTexto('BACKEND', 'BACKEND_URL', BackendPage.Values[0]);
+  BackendPage.Values[1] := IniTexto('CLIENT', 'CLIENT_NAME', BackendPage.Values[1]);
+  BackendPage.Values[2] := IniTexto('BACKEND', 'POLL_INTERVAL', BackendPage.Values[2]);
+end;
+
+procedure GuardarConfig;
+var
+  Cabecera: TArrayOfString;
+  Proveedor: String;
+begin
+  if not FileExists(ConfigPath) then begin
+    SetArrayLength(Cabecera, 2);
+    Cabecera[0] := '; config.ini - Faqture Configuration';
+    Cabecera[1] := '; Generado por el instalador. Al actualizar se conservan los valores existentes.';
+    SaveStringsToFile(ConfigPath, Cabecera, False);
+  end;
+
+  EscribirClave('BASE', 'DB_HOST', DBPage.Values[0]);
+  EscribirClave('BASE', 'DB_PORT', DBPage.Values[1]);
+  EscribirClave('BASE', 'DB_NAME', DBPage.Values[2]);
+  EscribirClave('BASE', 'DB_USER', DBPage.Values[3]);
+  EscribirClave('BASE', 'DB_PASS', DBPage.Values[4]);
+
+  EscribirClave('BACKUP', 'BU_NAME', BackupPage.Values[0]);
+  EscribirClave('BACKUP', 'BU_STATE', BoolToStr(BackupEnabled.Checked));
+  EscribirClave('BACKUP', 'BU_DRIVE', BoolToStr(BackupDrive.Checked));
+  EscribirClave('BACKUP', 'BU_TIME', BackupPage.Values[1]);
+  EscribirClave('BACKUP', 'BU_TIME2', BackupPage.Values[2]);
+
+  EscribirClave('MAIN', 'M_DOC', BoolToStr(ProcDocCheck.Checked));
+  EscribirClave('MAIN', 'M_ANUL', BoolToStr(ProcAnulCheck.Checked));
+  EscribirClave('MAIN', 'M_NCREDI', BoolToStr(ProcNcrediCheck.Checked));
+  EscribirClave('MAIN', 'M_NVENTAS', BoolToStr(ProcNventasCheck.Checked));
+  EscribirClave('MAIN', 'M_GUIA', BoolToStr(ProcGuiaCheck.Checked));
+
+  EscribirClave('MODELS', 'DATE_HEADER', OptPage.Values[0]);
+  EscribirClave('APP', 'DEBUG', BoolToStr(DebugCheck.Checked));
+
+  if ProveedorFaqture.Checked then
+    Proveedor := 'faqture'
+  else
+    Proveedor := 'legacy';
+  EscribirClave('API', 'PROVIDER', Proveedor);
+  EscribirClave('API', 'SSL_VERIFY', BoolToStr(SSLCheck.Checked));
+
+  EscribirClave('BACKEND', 'BACKEND_URL', Trim(BackendPage.Values[0]));
+  EscribirClave('BACKEND', 'POLL_INTERVAL', Trim(BackendPage.Values[2]));
+  EscribirClave('CLIENT', 'CLIENT_NAME', Trim(BackendPage.Values[1]));
+end;
+
+{ ---------------------------------------------------------------- asistente }
+
+function NuevoCheck(Page: TWizardPage; const Caption: String; Top: Integer; Checked: Boolean): TNewCheckBox;
+begin
+  Result := TNewCheckBox.Create(Page.Surface);
+  Result.Parent := Page.Surface;
+  Result.Left := ScaleX(20);
+  Result.Top := Top;
+  Result.Width := ScaleX(400);
+  Result.Caption := Caption;
+  Result.Checked := Checked;
+end;
 
 procedure InitializeWizard;
 begin
@@ -130,92 +282,67 @@ begin
   BackupPage.Values[0] := 'FaqtureBackup';
   BackupPage.Values[1] := '00:00:00';
   BackupPage.Values[2] := '23:59:00';
-
-  BackupEnabled := TNewCheckBox.Create(BackupPage.Surface);
-  BackupEnabled.Parent := BackupPage.Surface;
-  BackupEnabled.Left := ScaleX(20);
-  BackupEnabled.Top := BackupPage.Edits[2].Top + ScaleY(30);
-  BackupEnabled.Width := ScaleX(400);
-  BackupEnabled.Caption := 'Habilitar backup automático (BU_STATE)';
-  BackupEnabled.Checked := False;
-
-  BackupDrive := TNewCheckBox.Create(BackupPage.Surface);
-  BackupDrive.Parent := BackupPage.Surface;
-  BackupDrive.Left := ScaleX(20);
-  BackupDrive.Top := BackupEnabled.Top + ScaleY(25);
-  BackupDrive.Width := ScaleX(400);
-  BackupDrive.Caption := 'Subir backup a Google Drive (BU_DRIVE)';
-  BackupDrive.Checked := False;
+  BackupEnabled := NuevoCheck(BackupPage, 'Habilitar backup automático (BU_STATE)',
+    BackupPage.Edits[2].Top + ScaleY(30), False);
+  BackupDrive := NuevoCheck(BackupPage, 'Subir backup a Google Drive (BU_DRIVE)',
+    BackupEnabled.Top + ScaleY(25), False);
 
   // === Page 3: Processes ===
   ProcPage := CreateInputQueryPage(BackupPage.ID,
     'Procesos Habilitados',
     'Seleccione qué procesos ejecutar en cada ciclo',
     'Solo los procesos marcados se ejecutarán automáticamente.');
-
-  ProcDocCheck := TNewCheckBox.Create(ProcPage.Surface);
-  ProcDocCheck.Parent := ProcPage.Surface;
-  ProcDocCheck.Left := ScaleX(20);
-  ProcDocCheck.Top := ScaleY(10);
-  ProcDocCheck.Width := ScaleX(400);
-  ProcDocCheck.Caption := 'Enviar facturas/boletas (M_DOC)';
-  ProcDocCheck.Checked := True;
-
-  ProcAnulCheck := TNewCheckBox.Create(ProcPage.Surface);
-  ProcAnulCheck.Parent := ProcPage.Surface;
-  ProcAnulCheck.Left := ScaleX(20);
-  ProcAnulCheck.Top := ProcDocCheck.Top + ScaleY(25);
-  ProcAnulCheck.Width := ScaleX(400);
-  ProcAnulCheck.Caption := 'Enviar anulaciones (M_ANUL)';
-  ProcAnulCheck.Checked := False;
-
-  ProcNcrediCheck := TNewCheckBox.Create(ProcPage.Surface);
-  ProcNcrediCheck.Parent := ProcPage.Surface;
-  ProcNcrediCheck.Left := ScaleX(20);
-  ProcNcrediCheck.Top := ProcAnulCheck.Top + ScaleY(25);
-  ProcNcrediCheck.Width := ScaleX(400);
-  ProcNcrediCheck.Caption := 'Enviar notas de crédito (M_NCREDI)';
-  ProcNcrediCheck.Checked := False;
-
-  ProcNventasCheck := TNewCheckBox.Create(ProcPage.Surface);
-  ProcNventasCheck.Parent := ProcPage.Surface;
-  ProcNventasCheck.Left := ScaleX(20);
-  ProcNventasCheck.Top := ProcNcrediCheck.Top + ScaleY(25);
-  ProcNventasCheck.Width := ScaleX(400);
-  ProcNventasCheck.Caption := 'Enviar notas de venta (M_NVENTAS)';
-  ProcNventasCheck.Checked := False;
-
-  ProcGuiaCheck := TNewCheckBox.Create(ProcPage.Surface);
-  ProcGuiaCheck.Parent := ProcPage.Surface;
-  ProcGuiaCheck.Left := ScaleX(20);
-  ProcGuiaCheck.Top := ProcNventasCheck.Top + ScaleY(25);
-  ProcGuiaCheck.Width := ScaleX(400);
-  ProcGuiaCheck.Caption := 'Enviar guías de remisión (M_GUIA)';
-  ProcGuiaCheck.Checked := False;
+  ProcDocCheck := NuevoCheck(ProcPage, 'Enviar facturas/boletas (M_DOC)', ScaleY(10), True);
+  ProcAnulCheck := NuevoCheck(ProcPage, 'Enviar anulaciones (M_ANUL)', ProcDocCheck.Top + ScaleY(25), False);
+  ProcNcrediCheck := NuevoCheck(ProcPage, 'Enviar notas de crédito (M_NCREDI)', ProcAnulCheck.Top + ScaleY(25), False);
+  ProcNventasCheck := NuevoCheck(ProcPage, 'Enviar notas de venta (M_NVENTAS)', ProcNcrediCheck.Top + ScaleY(25), False);
+  ProcGuiaCheck := NuevoCheck(ProcPage, 'Enviar guías de remisión (M_GUIA)', ProcNventasCheck.Top + ScaleY(25), False);
 
   // === Page 4: Options ===
   OptPage := CreateInputQueryPage(ProcPage.ID,
     'Opciones de Aplicación',
-    'Configuración avanzada',
-    'Generalmente no requiere cambios.');
+    'Proveedor de envío y configuración avanzada',
+    'La URL y el token del proveedor se configuran en la tabla empresa o en el dashboard (/empresa).');
   OptPage.Add('Fecha filtro (DATE_HEADER):', False);
   OptPage.Values[0] := '2025-01-01';
 
-  DebugCheck := TNewCheckBox.Create(OptPage.Surface);
-  DebugCheck.Parent := OptPage.Surface;
-  DebugCheck.Left := ScaleX(20);
-  DebugCheck.Top := OptPage.Edits[0].Top + ScaleY(30);
-  DebugCheck.Width := ScaleX(400);
-  DebugCheck.Caption := 'Modo debug (DEBUG) — logs detallados';
-  DebugCheck.Checked := False;
+  ProveedorLabel := TNewStaticText.Create(OptPage.Surface);
+  ProveedorLabel.Parent := OptPage.Surface;
+  ProveedorLabel.Left := ScaleX(0);
+  ProveedorLabel.Top := OptPage.Edits[0].Top + ScaleY(30);
+  ProveedorLabel.Caption := 'Proveedor de envío (PROVIDER):';
 
-  SSLCheck := TNewCheckBox.Create(OptPage.Surface);
-  SSLCheck.Parent := OptPage.Surface;
-  SSLCheck.Left := ScaleX(20);
-  SSLCheck.Top := DebugCheck.Top + ScaleY(25);
-  SSLCheck.Width := ScaleX(400);
-  SSLCheck.Caption := 'Verificar certificados SSL del API externo (SSL_VERIFY)';
-  SSLCheck.Checked := False;
+  ProveedorLegacy := TNewRadioButton.Create(OptPage.Surface);
+  ProveedorLegacy.Parent := OptPage.Surface;
+  ProveedorLegacy.Left := ScaleX(20);
+  ProveedorLegacy.Top := ProveedorLabel.Top + ScaleY(20);
+  ProveedorLegacy.Width := ScaleX(400);
+  ProveedorLegacy.Caption := 'Sistema anterior (legacy)';
+  ProveedorLegacy.Checked := True;
+
+  ProveedorFaqture := TNewRadioButton.Create(OptPage.Surface);
+  ProveedorFaqture.Parent := OptPage.Surface;
+  ProveedorFaqture.Left := ScaleX(20);
+  ProveedorFaqture.Top := ProveedorLegacy.Top + ScaleY(22);
+  ProveedorFaqture.Width := ScaleX(400);
+  ProveedorFaqture.Caption := 'Faqture directo (https://<tenant>.faqture.com/api)';
+
+  DebugCheck := NuevoCheck(OptPage, 'Modo debug (DEBUG) — logs detallados',
+    ProveedorFaqture.Top + ScaleY(32), False);
+  SSLCheck := NuevoCheck(OptPage, 'Verificar certificados SSL del API legacy (SSL_VERIFY)',
+    DebugCheck.Top + ScaleY(25), False);
+
+  // === Page 5: Monitoreo central ===
+  BackendPage := CreateInputQueryPage(OptPage.ID,
+    'Monitoreo Central',
+    'Panel central de errores, pausa remota y cambio remoto de credenciales',
+    'Deje BACKEND_URL vacío para no reportar al panel.');
+  BackendPage.Add('URL del panel (BACKEND_URL):', False);
+  BackendPage.Add('Nombre del cliente en el panel (CLIENT_NAME):', False);
+  BackendPage.Add('Consultar el panel cada N segundos (POLL_INTERVAL):', False);
+  BackendPage.Values[0] := 'https://faqtureapi.tsifactur.com';
+  BackendPage.Values[1] := GetComputerNameString;
+  BackendPage.Values[2] := '300';
 
   // === Final page: Start service checkbox ===
   StartServiceCheck := TNewCheckBox.Create(WizardForm);
@@ -227,12 +354,31 @@ begin
   StartServiceCheck.Checked := True;
 end;
 
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  // {app} ya está definido después de elegir la carpeta: si hay config.ini, se muestran sus valores.
+  if CurPageID = DBPage.ID then
+    CargarConfigExistente;
+end;
+
 function ShouldStartService: Boolean;
 begin
   Result := StartServiceCheck.Checked;
 end;
 
+function EsNumero(const Valor: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(Valor) > 0;
+  for I := 1 to Length(Valor) do
+    if (Valor[I] < '0') or (Valor[I] > '9') then
+      Result := False;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Url: String;
 begin
   Result := True;
   if CurPageID = DBPage.ID then begin
@@ -243,58 +389,20 @@ begin
       MsgBox('Debe ingresar la contraseña de la base de datos.', mbError, MB_OK);
       Result := False;
     end;
+  end else if CurPageID = BackendPage.ID then begin
+    Url := Lowercase(Trim(BackendPage.Values[0]));
+    if (Url <> '') and (Pos('http://', Url) <> 1) and (Pos('https://', Url) <> 1) then begin
+      MsgBox('BACKEND_URL debe empezar con http:// o https:// (o quedar vacío).', mbError, MB_OK);
+      Result := False;
+    end else if not EsNumero(Trim(BackendPage.Values[2])) then begin
+      MsgBox('POLL_INTERVAL debe ser un número de segundos.', mbError, MB_OK);
+      Result := False;
+    end;
   end;
-end;
-
-function BoolToStr(Value: Boolean): String;
-begin
-  if Value then
-    Result := 'True'
-  else
-    Result := 'False';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var
-  ConfigFile: String;
-  Lines: TArrayOfString;
 begin
-  if CurStep = ssPostInstall then begin
-    SetArrayLength(Lines, 32);
-    Lines[0]  := '; config.ini - Faqture Configuration';
-    Lines[1]  := '; Generado por el instalador';
-    Lines[2]  := '';
-    Lines[3]  := '[BASE]';
-    Lines[4]  := 'DB_HOST = ' + DBPage.Values[0];
-    Lines[5]  := 'DB_PORT = ' + DBPage.Values[1];
-    Lines[6]  := 'DB_NAME = ' + DBPage.Values[2];
-    Lines[7]  := 'DB_USER = ' + DBPage.Values[3];
-    Lines[8]  := 'DB_PASS = ' + DBPage.Values[4];
-    Lines[9]  := '';
-    Lines[10] := '[BACKUP]';
-    Lines[11] := 'BU_NAME = ' + BackupPage.Values[0];
-    Lines[12] := 'BU_STATE = ' + BoolToStr(BackupEnabled.Checked);
-    Lines[13] := 'BU_DRIVE = ' + BoolToStr(BackupDrive.Checked);
-    Lines[14] := 'BU_TIME = ' + BackupPage.Values[1];
-    Lines[15] := 'BU_TIME2 = ' + BackupPage.Values[2];
-    Lines[16] := '';
-    Lines[17] := '[MAIN]';
-    Lines[18] := 'M_DOC = ' + BoolToStr(ProcDocCheck.Checked);
-    Lines[19] := 'M_ANUL = ' + BoolToStr(ProcAnulCheck.Checked);
-    Lines[20] := 'M_NCREDI = ' + BoolToStr(ProcNcrediCheck.Checked);
-    Lines[21] := 'M_NVENTAS = ' + BoolToStr(ProcNventasCheck.Checked);
-    Lines[22] := 'M_GUIA = ' + BoolToStr(ProcGuiaCheck.Checked);
-    Lines[23] := '';
-    Lines[24] := '[MODELS]';
-    Lines[25] := 'DATE_HEADER = ' + OptPage.Values[0];
-    Lines[26] := '';
-    Lines[27] := '[APP]';
-    Lines[28] := 'DEBUG = ' + BoolToStr(DebugCheck.Checked);
-    Lines[29] := '';
-    Lines[30] := '[API]';
-    Lines[31] := 'SSL_VERIFY = ' + BoolToStr(SSLCheck.Checked);
-
-    ConfigFile := ExpandConstant('{app}\config.ini');
-    SaveStringsToFile(ConfigFile, Lines, False);
-  end;
+  if CurStep = ssPostInstall then
+    GuardarConfig;
 end;

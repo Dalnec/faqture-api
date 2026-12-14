@@ -364,6 +364,7 @@ En consola se muestran con colores ANSI.
    - Descarga NSSM 2.24
    - Compila el instalador con Inno Setup
    - Crea un GitHub Release con el instalador adjunto
+   - Si el tag lleva guion (`v2.0.1-rc1`) el release sale como **prerelease**: los updaters no lo instalan. Úsalo para probar el instalador antes de publicar la versión final.
 
 ### Build Local
 
@@ -376,7 +377,7 @@ uv run pyinstaller --onefile --console --name faqture main.py
 uv run pyinstaller --onefile --console --name updater updater/updater.py
 
 # Compilar instalador (requiere Inno Setup instalado)
-ISCC.exe /DAPP_VERSION=1.3.0 installer\installer.iss
+ISCC.exe /DAPP_VERSION=2.0.1 installer\installer.iss
 ```
 
 ### Variables de Entorno (CI)
@@ -390,11 +391,24 @@ ISCC.exe /DAPP_VERSION=1.3.0 installer\installer.iss
 
 El instalador (Inno Setup) realiza:
 
-1. Copia `faqture.exe`, `updater.exe`, `nssm.exe`, `version.txt`, `config.ini` a `C:\Program Files\Faqture\`
-2. Instala `FaqtureServicio` como servicio Windows via NSSM
-3. Configura logs en `service.log`
-4. Crea tarea programada `FaqtureUpdater` (cada 6 horas)
-5. Inicia el servicio automáticamente
+1. Copia `faqture.exe`, `updater.exe`, `nssm.exe` y `version.txt` a `C:\Program Files\Faqture\`
+2. Genera `config.ini` con lo ingresado en el asistente:
+
+   | Página | Claves |
+   |--------|--------|
+   | Conexión a Base de Datos | `[BASE]` DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS |
+   | Configuración de Backup | `[BACKUP]` BU_NAME, BU_TIME, BU_TIME2, BU_STATE, BU_DRIVE |
+   | Procesos Habilitados | `[MAIN]` M_DOC, M_ANUL, M_NCREDI, M_NVENTAS, M_GUIA |
+   | Opciones de Aplicación | `[MODELS]` DATE_HEADER, `[API]` PROVIDER (legacy / faqture), SSL_VERIFY, `[APP]` DEBUG |
+   | Monitoreo Central | `[BACKEND]` BACKEND_URL, POLL_INTERVAL, `[CLIENT]` CLIENT_NAME (por defecto, el nombre del equipo) |
+
+   La URL y el token del proveedor no van en `config.ini`: se configuran en `comercial.empresa` o en el dashboard (`/empresa`).
+3. Instala `FaqtureServicio` como servicio Windows via NSSM
+4. Configura logs en `service.log`
+5. Crea tarea programada `FaqtureUpdater` (cada 6 horas)
+6. Inicia el servicio automáticamente
+
+**Actualizaciones:** si ya existe un `config.ini`, el asistente muestra sus valores y escribe clave por clave (no borra claves extra ni comentarios). En modo silencioso (`/VERYSILENT`, el que usa el updater) **no cambia ningún valor existente**: solo agrega las claves nuevas con su valor por defecto.
 
 ### Auto-Actualización
 
