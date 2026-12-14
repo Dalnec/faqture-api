@@ -20,6 +20,7 @@ ESTADO_PROCESADO = 'PROCESADO'
 ESTADO_PENDIENTE = 'PENDIENTE'
 ESTADO_ANULADO = 'ANULADO'
 ESTADO_RECHAZADO = 'RECHAZADO'
+ESTADO_ERROR = 'ERROR'  # el proveedor no lo registró; se corrige y se reenvía desde el dashboard
 
 
 # --------------------------------------------------------------------------- pool
@@ -133,13 +134,25 @@ def actualizar_estado_venta_sin_observacion(id_venta: int, estado: str) -> None:
     _ejecutar('UPDATE comercial.ventas SET estado_declaracion = %s WHERE id_venta = %s', (estado, id_venta))
 
 
+def _estado_final(resultado: ResultadoEnvio) -> str:
+    """PROCESADO solo si el proveedor registró el comprobante.
+
+    Un rechazo con external_id (Faqture lo registró y SUNAT lo rechazó) queda PROCESADO: el documento
+    existe en el proveedor y reenviarlo lo duplicaría. Un rechazo sin external_id (validación, regla de
+    negocio, ruta inexistente) queda ERROR: no se emitió nada y hay que corregir y reenviar.
+    """
+    if resultado.estado is EstadoEnvio.RECHAZADO and not resultado.external_id:
+        return ESTADO_ERROR
+    return ESTADO_PROCESADO
+
+
 def _guardar_venta(id_venta: int, resultado: ResultadoEnvio) -> None:
     _ejecutar(
         """UPDATE comercial.ventas
            SET estado_declaracion = %s, observaciones_declaracion = %s,
                external_id = COALESCE(%s, external_id)
            WHERE id_venta = %s""",
-        (ESTADO_PROCESADO, resultado.observacion, resultado.external_id, id_venta),
+        (_estado_final(resultado), resultado.observacion, resultado.external_id, id_venta),
     )
 
 
@@ -169,14 +182,14 @@ def _guardar_nota_credito(id_nota: int, resultado: ResultadoEnvio) -> None:
         """UPDATE comercial.notas_credito_debito
            SET observaciones_declaracion = %s, estado_declaracion = %s
            WHERE id_notas_credito_debito = %s""",
-        (resultado.observacion, ESTADO_PROCESADO, id_nota),
+        (resultado.observacion, _estado_final(resultado), id_nota),
     )
 
 
 def _guardar_guia(id_guia: int, resultado: ResultadoEnvio) -> None:
     _ejecutar(
         'UPDATE comercial.guia SET motivo_anulado = %s, estado_declaracion = %s WHERE id_guia = %s',
-        (resultado.observacion, ESTADO_PROCESADO, id_guia),
+        (resultado.observacion, _estado_final(resultado), id_guia),
     )
 
 

@@ -128,6 +128,8 @@ def _resultado_error(error: FaqtureError, tipo: TipoComprobante) -> ResultadoEnv
         return ResultadoEnvio.reintentar(CategoriaError.CREDENCIAL, str(error))
     if isinstance(error, (TransportError, UnexpectedResponseError)):
         return ResultadoEnvio.reintentar(CategoriaError.CONEXION, str(error))
+    if _es_falla_del_servidor(error):
+        return ResultadoEnvio.reintentar(CategoriaError.CONEXION, f'Faqture falló internamente: {error}')
     if isinstance(error, NotFoundError) and _es_url_incorrecta(error, tipo):
         return ResultadoEnvio.reintentar(CategoriaError.CREDENCIAL, f'URL de Faqture incorrecta: {error}')
 
@@ -139,6 +141,18 @@ def _resultado_error(error: FaqtureError, tipo: TipoComprobante) -> ResultadoEnv
         EstadoEnvio.RECHAZADO, json.dumps(cuerpo, default=str, ensure_ascii=False),
         error=str(detalle), categoria_error=CategoriaError.RECHAZO,
     )
+
+
+# Fallos internos de Faqture (p. ej. su base de datos) que a veces llegan como 400 en vez de 500.
+_MARCAS_FALLA_SERVIDOR = ('failed query', 'internal server error')
+
+
+def _es_falla_del_servidor(error: FaqtureError) -> bool:
+    """El comprobante no tiene la culpa: se reintenta en vez de marcarlo como rechazado."""
+    if not isinstance(error, BusinessRuleError):
+        return False
+    mensaje = str(error).lower()
+    return any(marca in mensaje for marca in _MARCAS_FALLA_SERVIDOR)
 
 
 def _es_url_incorrecta(error: NotFoundError, tipo: TipoComprobante) -> bool:

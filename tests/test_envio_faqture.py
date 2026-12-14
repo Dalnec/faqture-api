@@ -138,3 +138,14 @@ def test_ruta_no_encontrada_al_emitir_se_reintenta_como_credencial(factura):
     assert resultado.estado is EstadoEnvio.REINTENTAR
     assert resultado.categoria_error is CategoriaError.CREDENCIAL
     assert 'URL de Faqture incorrecta' in resultado.error
+
+
+def test_falla_interna_de_faqture_como_400_se_reintenta(factura):
+    # Faqture devolvió un error de su propia BD como 400: el comprobante no tiene la culpa.
+    cuerpo = {'message': 'Failed query: SELECT key, value_json FROM public.global_settings\nparams: ',
+              'error': 'Bad Request', 'statusCode': 400}
+    emisor, _ = _emisor(FakeResponse(400, cuerpo))
+    resultado = emisor.enviar(factura)
+
+    assert resultado.estado is EstadoEnvio.REINTENTAR
+    assert resultado.categoria_error is CategoriaError.CONEXION

@@ -86,12 +86,12 @@ Para enviar una anulación con Faqture, la venta debe tener el `external_id` que
 
 ### Estado guardado en la base de datos
 
-`REINTENTAR` no escribe cambios: el registro conserva su estado para volver a procesarse en otro ciclo. En documentos, notas de venta, notas de crédito y guías, tanto `REGISTRADO` como `RECHAZADO` dejan `estado_declaracion = PROCESADO` y guardan la observación; para ventas también se actualiza `external_id` cuando el proveedor devuelve uno. Por eso `PROCESADO` indica que la respuesta se trató, no que SUNAT necesariamente aceptó el comprobante.
+`REINTENTAR` no escribe cambios: el registro conserva su estado para volver a procesarse en otro ciclo (errores de credenciales, de conexión o fallas internas del proveedor). `PROCESADO` significa que el proveedor **registró** el comprobante; para ventas también se guarda el `external_id`. Un `RECHAZADO` sin `external_id` (el proveedor no lo registró: validación, regla de negocio, URL incorrecta) queda en `ERROR` con la observación: se corrige el dato y se reenvía desde el dashboard (botón Reenviar o estado PENDIENTE). Un `RECHAZADO` con `external_id` (Faqture lo registró y SUNAT lo rechazó) queda `PROCESADO`, porque reenviarlo lo duplicaría.
 
 | Resultado | Documento o nota de venta (`comercial.ventas`) | Nota de crédito (`comercial.notas_credito_debito`) | Guía (`comercial.guia`) | Anulación (`comercial.ventas`) |
 |-----------|--------------------------------------------------|-----------------------------------------------------|-------------------------|--------------------------------|
 | `REGISTRADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = ANULADO`; `estado_declaracion_anulado = PROCESADO` |
-| `RECHAZADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion_anulado = RECHAZADO` |
+| `RECHAZADO` | `ERROR` (o `PROCESADO` si trae `external_id`) | `ERROR` (o `PROCESADO` si trae `external_id`) | `ERROR` (o `PROCESADO` si trae `external_id`) | `estado_declaracion_anulado = RECHAZADO` |
 | `NO_ENCONTRADO` | — | — | — | `estado_declaracion = PENDIENTE` para enviar el documento antes de anularlo |
 | `REINTENTAR` | Sin cambios | Sin cambios | Sin cambios | Sin cambios |
 

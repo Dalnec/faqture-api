@@ -20,11 +20,30 @@ def test_reintentar_no_escribe_nada():
 
 
 @pytest.mark.parametrize('estado', [EstadoEnvio.REGISTRADO, EstadoEnvio.RECHAZADO])
-def test_venta_queda_procesada_con_observacion(estado):
+def test_venta_con_external_id_queda_procesada(estado):
+    # RECHAZADO con external_id: Faqture la registró y SUNAT la rechazó; reenviarla la duplicaría.
     ejecutar = _guardar(TipoComprobante.DOCUMENTO, ResultadoEnvio(estado, 'obs', external_id='ext'))
     sql, params = ejecutar.call_args.args
     assert 'comercial.ventas' in sql
     assert params == ('PROCESADO', 'obs', 'ext', 5)
+
+
+@pytest.mark.parametrize('tipo, tabla, posicion_estado', [
+    (TipoComprobante.DOCUMENTO, 'comercial.ventas', 0),
+    (TipoComprobante.NOTA_VENTA, 'comercial.ventas', 0),
+    (TipoComprobante.NOTA_CREDITO, 'notas_credito_debito', 1),
+    (TipoComprobante.GUIA, 'comercial.guia', 1),
+])
+def test_rechazo_sin_registro_queda_en_error(tipo, tabla, posicion_estado):
+    ejecutar = _guardar(tipo, ResultadoEnvio(EstadoEnvio.RECHAZADO, 'obs', error='RUC inválido'))
+    sql, params = ejecutar.call_args.args
+    assert tabla in sql
+    assert params[posicion_estado] == 'ERROR'
+
+
+def test_venta_registrada_sin_external_id_queda_procesada():
+    ejecutar = _guardar(TipoComprobante.DOCUMENTO, ResultadoEnvio(EstadoEnvio.REGISTRADO, 'obs'))
+    assert ejecutar.call_args.args[1][0] == 'PROCESADO'
 
 
 def test_anulacion_registrada():

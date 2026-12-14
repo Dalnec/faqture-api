@@ -33,6 +33,7 @@ There is no linter configured.
 - Las tablas pertenecen al POS existente, en el esquema comercial. base/comercial/db.py lee efactur_url y efactur_empresa desde comercial.empresa; el dashboard permite editarlos en /empresa. [API] PROVIDER elige el emisor.
 - Los tests simulan base de datos y respuestas HTTP. El SDK de Faqture está incluido en vendor/faqture_client para que el build de Windows no dependa del registro privado de GitLab; no lo edites, reemplázalo entero (ver vendor/README.md). tests/fixtures/faqture son respuestas reales de Faqture copiadas del contrato del SDK.
 - Los payloads son un contrato con APIs externas: un refactor en models/ no debe cambiar ni un decimal. Las sumas se hacen con acumulación simple (no `sum()`, que en Python ≥3.12 compensa y cambia el último decimal) y los importes se calculan sobre el Decimal de PostgreSQL antes de pasar a float.
+- `db._estado_final`: PROCESADO solo si el proveedor registró el comprobante; un RECHAZADO sin external_id queda `ERROR` (el dashboard ya lo filtra y permite reenviar). Fallas internas del proveedor (p. ej. Faqture devolviendo `Failed query` como 400) son REINTENTAR CONEXION, no rechazo.
 - El payload no lleva campos internos: el emisor legacy agrega `id_venta` (su API lo exige como cod_sale); Faqture no lo necesita.
 - No ejecutes main.py contra una BD con pendientes y credenciales reales: envía comprobantes a SUNAT. Para probar, pon todos los `[MAIN] M_*` en False y `BACKEND_URL` vacío, o usa `Procesador` con un emisor falso.
 
