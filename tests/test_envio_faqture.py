@@ -127,3 +127,14 @@ def test_guia_adaptada_al_formato_faqture():
     assert 'numero_de_placa' not in guia
     assert guia['vehiculo'] == {'numero_de_placa': 'ABC123'}
     assert guia['peso_total'] == 12.5
+
+
+def test_ruta_no_encontrada_al_emitir_se_reintenta_como_credencial(factura):
+    # p. ej. efactur_url con la URL del proveedor legacy: el 404 no es culpa del comprobante.
+    cuerpo = {'status': 'error', 'message': 'Ruta no encontrada'}
+    emisor, _ = _emisor(FakeResponse(404, cuerpo))
+    resultado = emisor.enviar(factura)
+
+    assert resultado.estado is EstadoEnvio.REINTENTAR
+    assert resultado.categoria_error is CategoriaError.CREDENCIAL
+    assert 'URL de Faqture incorrecta' in resultado.error

@@ -41,7 +41,10 @@ class EmisorFaqture:
 
     def __init__(self, url: str, token: str, cliente: FaqtureClient | None = None):
         # El SDK siempre verifica TLS: [API] SSL_VERIFY no aplica a este proveedor.
-        self.cliente = cliente or FaqtureClient(url.rstrip('/'), token=token, timeout=TIMEOUT_SEGUNDOS)
+        url = url.rstrip('/')
+        if cliente is None and not url.endswith('/api'):
+            log.warning(f'[FAQTURE] efactur_url={url} no termina en /api: se esperaba https://<tenant>.faqture.com/api')
+        self.cliente = cliente or FaqtureClient(url, token=token, timeout=TIMEOUT_SEGUNDOS)
 
     def soporta(self, tipo: TipoComprobante) -> bool:
         # Las notas de venta (80) no son comprobantes SUNAT; Faqture no las emite.
@@ -57,7 +60,7 @@ class EmisorFaqture:
                 resultado = self.cliente.documents.issue_safely(comprobante.payload)
             return _resultado_emision(comprobante, resultado)
         except FaqtureError as e:
-            return _resultado_error(e)
+            return _resultado_error(e, comprobante.tipo)
         except ValueError as e:
             # issue_safely exige serie y número explícitos; el SDK valida antes de enviar.
             return ResultadoEnvio(EstadoEnvio.RECHAZADO, json.dumps({'error': str(e)}),
@@ -119,13 +122,13 @@ def _resultado_anulacion(resultado: AnnulmentResult) -> ResultadoEnvio:
     return ResultadoEnvio(EstadoEnvio.REGISTRADO, observacion)
 
 
-def _resultado_error(error: FaqtureError) -> ResultadoEnvio:
+def _resultado_error(error: FaqtureError, tipo: TipoComprobante) -> ResultadoEnvio:
     """Traduce las excepciones del SDK: lo corregible se marca, lo temporal se reintenta."""
     if isinstance(error, (AuthenticationError, PermissionDeniedError)):
         return ResultadoEnvio.reintentar(CategoriaError.CREDENCIAL, str(error))
     if isinstance(error, (TransportError, UnexpectedResponseError)):
         return ResultadoEnvio.reintentar(CategoriaError.CONEXION, str(error))
-    if isinstance(error, NotFoundError) and _es_tenant_inexistente(error):
+    if isinstance(error, NotFoundError) and _es_url_incorrecta(error, tipo):
         return ResultadoEnvio.reintentar(CategoriaError.CREDENCIAL, f'URL de Faqture incorrecta: {error}')
 
     detalle: Any = error.errors if isinstance(error, ValidationError) else str(error)
@@ -138,6 +141,13 @@ def _resultado_error(error: FaqtureError) -> ResultadoEnvio:
     )
 
 
-def _es_tenant_inexistente(error: NotFoundError) -> bool:
+def _es_url_incorrecta(error: NotFoundError, tipo: TipoComprobante) -> bool:
+    """Un 404 al emitir nunca es culpa del comprobante: la URL o el tenant están mal configurados.
+
+    Solo en una baja el 404 puede referirse al documento (external_id que Faqture no conoce).
+    """
+    if tipo is not TipoComprobante.ANULACION:
+        return True
     body = error.body if isinstance(error.body, dict) else {}
-    return 'Empresa no registrada' in str(body.get('message', ''))
+    mensaje = str(body.get('message', ''))
+    return 'Empresa no registrada' in mensaje or 'Ruta no encontrada' in mensaje
