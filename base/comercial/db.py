@@ -21,6 +21,7 @@ ESTADO_PENDIENTE = 'PENDIENTE'
 ESTADO_ANULADO = 'ANULADO'
 ESTADO_RECHAZADO = 'RECHAZADO'
 ESTADO_ERROR = 'ERROR'  # el proveedor no lo registró; se corrige y se reenvía desde el dashboard
+ESTADO_ENVIADO = 'ENVIADO'  # (estado_declaracion_anulado) baja enviada; se espera la respuesta de SUNAT
 
 
 # --------------------------------------------------------------------------- pool
@@ -157,24 +158,47 @@ def _guardar_venta(id_venta: int, resultado: ResultadoEnvio) -> None:
 
 
 def _guardar_anulacion(id_venta: int, resultado: ResultadoEnvio) -> None:
-    if resultado.estado is EstadoEnvio.REGISTRADO:
-        _ejecutar(
-            """UPDATE comercial.ventas
-               SET estado_declaracion = %s, estado_declaracion_anulado = %s, observaciones_declaracion = %s
-               WHERE id_venta = %s""",
-            (ESTADO_ANULADO, ESTADO_PROCESADO, resultado.observacion, id_venta),
-        )
-    elif resultado.estado is EstadoEnvio.NO_ENCONTRADO:
+    """Estado de la baja en estado_declaracion_anulado: ENVIADO → PROCESADO | RECHAZADO | ERROR."""
+    if resultado.estado is EstadoEnvio.NO_ENCONTRADO:
         # El API no conoce el documento: se vuelve a PENDIENTE para que se envíe antes de anularlo.
         actualizar_estado_venta_sin_observacion(id_venta, ESTADO_PENDIENTE)
-    elif resultado.estado is EstadoEnvio.RECHAZADO:
-        # Rechazo definitivo de la baja: se marca para no pedirla otra vez en cada ciclo.
+        return
+    estado_baja = _ESTADO_BAJA.get(resultado.estado)
+    if estado_baja is None:
+        return
+    _ejecutar(
+        """UPDATE comercial.ventas
+           SET estado_declaracion = %s, estado_declaracion_anulado = %s, observaciones_declaracion = %s
+           WHERE id_venta = %s""",
+        (ESTADO_ANULADO, estado_baja, resultado.observacion, id_venta),
+    )
+
+
+_ESTADO_BAJA = {
+    EstadoEnvio.REGISTRADO: ESTADO_PROCESADO,   # SUNAT aceptó la baja (o el legacy la recibió)
+    EstadoEnvio.EN_ESPERA: ESTADO_ENVIADO,      # se consulta el ticket cada 30 min
+    EstadoEnvio.RECHAZADO: ESTADO_RECHAZADO,    # rechazo definitivo: no se vuelve a pedir
+    EstadoEnvio.SIN_RESPUESTA: ESTADO_ERROR,    # SUNAT no respondió en 24 h: revisar a mano
+}
+
+
+def actualizar_estado_baja(id_venta: int, estado: str) -> None:
+    """Cambio manual desde el dashboard.
+
+    PENDIENTE pide una baja nueva (la venta vuelve a PROCESADO para que ANULACION la tome);
+    ENVIADO vuelve a consultar la baja guardada en la observación.
+    """
+    if estado == ESTADO_PENDIENTE:
         _ejecutar(
             """UPDATE comercial.ventas
-               SET estado_declaracion_anulado = %s, observaciones_declaracion = %s
-               WHERE id_venta = %s""",
-            (ESTADO_RECHAZADO, resultado.observacion, id_venta),
+               SET estado_declaracion = %s, estado_declaracion_anulado = %s
+               WHERE id_venta = %s AND codigo_cliente = 'ANULADO'""",
+            (ESTADO_PROCESADO, ESTADO_PENDIENTE, id_venta),
         )
+    else:
+        _ejecutar('UPDATE comercial.ventas SET estado_declaracion_anulado = %s WHERE id_venta = %s',
+                  (estado, id_venta))
+    log.debug(f'[DB] venta id={id_venta} estado_declaracion_anulado={estado}')
 
 
 def _guardar_nota_credito(id_nota: int, resultado: ResultadoEnvio) -> None:
@@ -199,6 +223,7 @@ _GUARDAR_POR_TIPO = {
     TipoComprobante.NOTA_CREDITO: _guardar_nota_credito,
     TipoComprobante.GUIA: _guardar_guia,
     TipoComprobante.ANULACION: _guardar_anulacion,
+    TipoComprobante.CONSULTA_ANULACION: _guardar_anulacion,
 }
 
 

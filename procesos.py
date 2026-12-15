@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from typing import Callable
 
 from base.backup.backup import backup, esta_en_ventana
+import estado_servicio
 from base.comercial.db import CredencialesApi, guardar_resultado, leer_credenciales_api
-from config import Config
+from config import PROVEEDOR_FAQTURE, Config
 from dominio import CategoriaError, Comprobante, EstadoEnvio, ResultadoEnvio, TipoComprobante
 from envio.backend import ReportadorErrores
 from envio.emisor import Emisor, crear_emisor
 from logger import get_logger
-from models.comercial.anulaciones import leer_anulaciones
+from models.comercial.anulaciones import leer_anulaciones, leer_bajas_en_espera
 from models.comercial.guias import leer_guias
 from models.comercial.notas_credito import leer_notas_credito
 from models.comercial.ventas import leer_documentos, leer_notas_venta
@@ -21,6 +22,7 @@ log = get_logger()
 
 PAUSA_TRAS_LOTE = 1   # segundos, entre procesos que enviaron algo
 PAUSA_TRAS_ERROR = 2  # segundos, si un proceso falló al leer o guardar
+CONSULTA_BAJAS_CADA = 30 * 60  # segundos: SUNAT responde los tickets de baja en minutos u horas
 
 # Errores que afectan a todo el lote: si el primero falla así, los demás también fallarán.
 CORTAN_EL_CICLO = (CategoriaError.CREDENCIAL, CategoriaError.CONEXION)
@@ -32,6 +34,7 @@ class Proceso:
     tipo: TipoComprobante
     habilitado: bool
     leer: Callable[[], list[Comprobante]]
+    cada_segundos: float = 0  # 0: en cada ciclo; si no, como mucho una vez por intervalo
 
 
 def procesos_desde_config(config: Config) -> list[Proceso]:
@@ -39,6 +42,10 @@ def procesos_desde_config(config: Config) -> list[Proceso]:
     return [
         Proceso('ENVIO', TipoComprobante.DOCUMENTO, config.state_doc, leer_documentos),
         Proceso('ANULACION', TipoComprobante.ANULACION, config.state_anul, leer_anulaciones),
+        # Solo Faqture: el legacy confirma la baja por su cuenta.
+        Proceso('CONSULTA_BAJA', TipoComprobante.CONSULTA_ANULACION,
+                config.state_anul and config.proveedor == PROVEEDOR_FAQTURE, leer_bajas_en_espera,
+                cada_segundos=CONSULTA_BAJAS_CADA),
         Proceso('NOTA_VENTA', TipoComprobante.NOTA_VENTA, config.state_nventas, leer_notas_venta),
         Proceso('NOTA_CREDITO', TipoComprobante.NOTA_CREDITO, config.state_ncredi, leer_notas_credito),
         Proceso('GUIA', TipoComprobante.GUIA, config.state_guia, leer_guias),
@@ -54,6 +61,7 @@ class Procesador:
         leer_credenciales: Callable[[], CredencialesApi | None] = leer_credenciales_api,
         fabrica_emisor: Callable[..., Emisor] = crear_emisor,
         guardar: Callable[[Comprobante, ResultadoEnvio], None] = guardar_resultado,
+        reloj: Callable[[], float] = time.monotonic,
     ):
         self.config = config
         self.reportador = reportador
@@ -64,6 +72,8 @@ class Procesador:
         self._emisor: Emisor | None = None
         self._credenciales: CredencialesApi | None = None
         self._avisos: set[str] = set()
+        self._reloj = reloj
+        self._ultima_ejecucion: dict[str, float] = {}
 
     # ------------------------------------------------------------------ ciclo
 
@@ -81,6 +91,7 @@ class Procesador:
                 if corte:
                     break
         self._respaldar()
+        estado_servicio.registrar_ciclo(corte)
         return corte
 
     def emisor_actual(self) -> Emisor | None:
@@ -98,7 +109,7 @@ class Procesador:
         return self._emisor
 
     def _ejecutar_proceso(self, proceso: Proceso, emisor: Emisor) -> CategoriaError | None:
-        if not proceso.habilitado:
+        if not proceso.habilitado or not self._le_toca(proceso):
             return None
         if not emisor.soporta(proceso.tipo):
             self._avisar_una_vez(
@@ -106,6 +117,8 @@ class Procesador:
                 f'[{proceso.nombre}] El proveedor {emisor.nombre} no soporta {proceso.tipo.value}; se omite',
             )
             return None
+        self._ultima_ejecucion[proceso.nombre] = self._reloj()
+        estado_servicio.registrar_proceso(proceso.nombre)
         try:
             comprobantes = proceso.leer()
         except Exception as e:
@@ -130,6 +143,10 @@ class Procesador:
             time.sleep(PAUSA_TRAS_LOTE)
         return None
 
+    def _le_toca(self, proceso: Proceso) -> bool:
+        ultima = self._ultima_ejecucion.get(proceso.nombre)
+        return ultima is None or self._reloj() - ultima >= proceso.cada_segundos
+
     # ------------------------------------------------------------------ un comprobante
 
     def enviar(self, emisor: Emisor, comprobante: Comprobante, etiqueta: str) -> ResultadoEnvio:
@@ -144,6 +161,8 @@ class Procesador:
         self._guardar(comprobante, resultado)
         self._registrar(etiqueta, comprobante, resultado, milisegundos)
 
+        if resultado.error:
+            estado_servicio.registrar_error(comprobante.referencia, resultado.error)
         if resultado.categoria_error:
             self.reportador.reportar(
                 resultado.categoria_error.value, comprobante.referencia, resultado.error or resultado.observacion,
@@ -155,6 +174,8 @@ class Procesador:
         prefijo = f'[{etiqueta}] id={comprobante.id_origen} {comprobante.referencia}'
         if resultado.estado is EstadoEnvio.REGISTRADO:
             log.info(f'{prefijo} -> PROCESADO ({ms}ms)')
+        elif resultado.estado is EstadoEnvio.EN_ESPERA:
+            log.info(f'{prefijo} -> ENVIADO, esperando respuesta de SUNAT ({ms}ms)')
         elif resultado.estado is EstadoEnvio.REINTENTAR:
             log.warning(f'{prefijo} -> se reintentará: {resultado.error} ({ms}ms)')
         else:

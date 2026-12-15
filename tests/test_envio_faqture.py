@@ -1,5 +1,7 @@
 """EmisorFaqture con el SDK real y respuestas reales de Faqture (tests/fixtures/faqture)."""
 
+from datetime import datetime, timedelta
+
 import requests
 
 from dominio import CategoriaError, Comprobante, EstadoEnvio, TipoComprobante
@@ -175,3 +177,91 @@ def test_ya_registrado_pero_no_encontrado_queda_rechazado(factura):
 
     assert resultado.estado is EstadoEnvio.RECHAZADO
     assert 'ya se encuentra registrado' in resultado.error
+
+
+# ---------------------------------------------------------------- seguimiento de bajas
+ENVIADA = datetime(2026, 12, 14, 19, 53)
+
+
+def _emisor_con_reloj(ahora, *respuestas):
+    sesion = FakeSession(*respuestas)
+    cliente = FaqtureClient(BASE, 'stk_test', session=sesion, sleep=lambda _: None)
+    return EmisorFaqture(BASE, 'stk_test', cliente=cliente, reloj=lambda: ahora), sesion
+
+
+def _baja(**cambios):
+    cuerpo = respuesta_faqture('annulment-pending.json')
+    cuerpo.update(cambios)
+    return cuerpo
+
+
+def _consulta(enviada=ENVIADA):
+    return Comprobante(TipoComprobante.CONSULTA_ANULACION, 7, 'B001-35114', {'id_baja': 14, 'enviada': enviada})
+
+
+def test_baja_pendiente_queda_en_espera_con_observacion_corta():
+    emisor, _ = _emisor_con_reloj(ENVIADA, FakeResponse(201, _baja()))
+    anulacion = Comprobante(TipoComprobante.ANULACION, 7, 'F001-5', {'external_id': 'ext-9', 'motivo': 'x'})
+
+    resultado = emisor.enviar(anulacion)
+
+    assert resultado.estado is EstadoEnvio.EN_ESPERA
+    assert resultado.observacion == ('baja:14;enviada:2026-12-14 19:53;archivo:20123456789-RA-20261020-001;'
+                                     'ticket:1761000000123;SUNAT:PENDIENTE')
+    assert resultado.categoria_error is None
+
+
+def test_consulta_pendiente_con_ticket_pregunta_a_sunat():
+    emisor, sesion = _emisor_con_reloj(
+        ENVIADA + timedelta(minutes=30),
+        FakeResponse(200, _baja()),
+        FakeResponse(201, respuesta_faqture('annulment-accepted.json')),
+    )
+    resultado = emisor.enviar(_consulta())
+
+    assert resultado.estado is EstadoEnvio.REGISTRADO
+    assert resultado.observacion.startswith('baja:14;enviada:2026-12-14 19:53;')
+    assert 'SUNAT:ACEPTADO' in resultado.observacion
+    assert [(ll['method'], ll['url']) for ll in sesion.llamadas] == [
+        ('GET', f'{BASE}/annulments/14'), ('POST', f'{BASE}/annulments/14/status'),
+    ]
+
+
+def test_consulta_rechazada_guarda_el_motivo_de_sunat():
+    rechazo = _baja(sunatStatus='RECHAZADO', sunatResponse={'code': '2105', 'description': 'Documento ya anulado'})
+    emisor, _ = _emisor_con_reloj(ENVIADA, FakeResponse(200, rechazo))
+
+    resultado = emisor.enviar(_consulta())
+
+    assert resultado.estado is EstadoEnvio.RECHAZADO
+    assert resultado.observacion.endswith('SUNAT:RECHAZADO;2105 Documento ya anulado')
+    assert resultado.categoria_error is CategoriaError.RECHAZO
+
+
+def test_consulta_sin_ticket_sigue_esperando_sin_llamar_a_status():
+    emisor, sesion = _emisor_con_reloj(ENVIADA, FakeResponse(200, _baja(ticket=None, sunatStatus=None)))
+
+    assert emisor.enviar(_consulta()).estado is EstadoEnvio.EN_ESPERA
+    assert len(sesion.llamadas) == 1
+
+
+def test_sin_respuesta_de_sunat_en_24_horas():
+    emisor, _ = _emisor_con_reloj(
+        ENVIADA + timedelta(hours=24), FakeResponse(200, _baja()), FakeResponse(201, _baja()),
+    )
+    resultado = emisor.enviar(_consulta())
+
+    assert resultado.estado is EstadoEnvio.SIN_RESPUESTA
+    assert 'enviada:2026-12-14 19:53' in resultado.observacion
+    assert 'no respondió' in resultado.error
+
+
+def test_error_al_consultar_no_es_rechazo_de_la_baja():
+    error = FakeResponse(400, {'statusCode': 400, 'message': 'Sin ticket pendiente', 'error': 'Bad Request'})
+    emisor, _ = _emisor_con_reloj(ENVIADA + timedelta(hours=1), error)
+    resultado = emisor.enviar(_consulta())
+    assert resultado.estado is EstadoEnvio.REINTENTAR
+    assert resultado.categoria_error is None
+
+    emisor, _ = _emisor_con_reloj(ENVIADA + timedelta(hours=25), error)
+    assert emisor.enviar(_consulta()).estado is EstadoEnvio.SIN_RESPUESTA

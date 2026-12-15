@@ -12,6 +12,7 @@ import threading
 from app_info import APP_INFO, handle_version_arg, show_banner
 from base.comercial.db import close_pool, init_pool
 from config import Config, get_config
+import estado_servicio
 from dominio import CategoriaError
 from envio.backend import ReportadorErrores, SincronizadorConfig
 from logger import get_logger, setup_logger
@@ -47,10 +48,13 @@ def loop_de_envio(config: Config, log) -> None:
     """Ejecuta ciclos hasta recibir una señal de parada. Respeta la pausa remota del backend."""
     sincronizador = SincronizadorConfig(config.backend_url)
     procesador = Procesador(config, ReportadorErrores(config.backend_url, config.client_name))
+    estado_servicio.iniciar(config.proveedor, config.backend_url)
     log.info('Iniciando procesamiento continuo...')
     corte = None
     while not _detener.is_set():
         sincronizador.sincronizar(config.poll_interval, urgente=corte is CategoriaError.CREDENCIAL)
+        estado_servicio.registrar_panel(sincronizador.pausado, sincronizador.panel_ok,
+                                        sincronizador.ultima_sincronizacion)
         corte = None if sincronizador.pausado else procesador.ejecutar_ciclo()
         _detener.wait(ESPERA_TRAS_CORTE if corte else PAUSA_ENTRE_CICLOS)
 

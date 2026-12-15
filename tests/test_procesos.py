@@ -142,3 +142,36 @@ def test_un_rechazo_no_corta_el_ciclo(factura, monkeypatch):
 
     assert procesador.ejecutar_ciclo() is None
     assert len(emisor.enviados) == 2
+
+
+def test_proceso_con_intervalo_no_se_repite_antes_de_tiempo(factura, monkeypatch):
+    monkeypatch.setattr('procesos.time.sleep', lambda _: None)
+    ahora = [1000.0]
+    lecturas = []
+    emisor = EmisorFalso(ResultadoEnvio(EstadoEnvio.REGISTRADO, 'ok'))
+    procesos = [Proceso('CONSULTA', TipoComprobante.DOCUMENTO, True,
+                        lambda: lecturas.append(ahora[0]) or [], cada_segundos=1800)]
+    procesador = Procesador(_config(), MagicMock(), procesos=procesos,
+                            leer_credenciales=lambda: CredencialesApi('tok', 'http://api'),
+                            fabrica_emisor=MagicMock(return_value=emisor), guardar=MagicMock(),
+                            reloj=lambda: ahora[0])
+
+    procesador.ejecutar_ciclo()
+    ahora[0] += 1799
+    procesador.ejecutar_ciclo()
+    ahora[0] += 1
+    procesador.ejecutar_ciclo()
+
+    assert lecturas == [1000.0, 2800.0]
+
+
+def test_consulta_de_bajas_solo_con_faqture():
+    from procesos import CONSULTA_BAJAS_CADA, procesos_desde_config
+
+    def consulta(proveedor):
+        procesos = procesos_desde_config(_config(state_anul=True, proveedor=proveedor))
+        return next(p for p in procesos if p.nombre == 'CONSULTA_BAJA')
+
+    assert consulta('faqture').habilitado
+    assert consulta('faqture').cada_segundos == CONSULTA_BAJAS_CADA == 1800
+    assert not consulta('legacy').habilitado

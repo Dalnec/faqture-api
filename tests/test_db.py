@@ -58,7 +58,31 @@ def test_anulacion_de_documento_inexistente_vuelve_a_pendiente():
 
 def test_anulacion_rechazada_no_se_vuelve_a_pedir():
     ejecutar = _guardar(TipoComprobante.ANULACION, ResultadoEnvio(EstadoEnvio.RECHAZADO, 'obs'))
-    assert ejecutar.call_args.args[1] == ('RECHAZADO', 'obs', 5)
+    assert ejecutar.call_args.args[1] == ('ANULADO', 'RECHAZADO', 'obs', 5)
+
+
+@pytest.mark.parametrize('tipo', [TipoComprobante.ANULACION, TipoComprobante.CONSULTA_ANULACION])
+@pytest.mark.parametrize('estado, estado_baja', [
+    (EstadoEnvio.EN_ESPERA, 'ENVIADO'),
+    (EstadoEnvio.REGISTRADO, 'PROCESADO'),
+    (EstadoEnvio.SIN_RESPUESTA, 'ERROR'),
+])
+def test_estado_de_la_baja(tipo, estado, estado_baja):
+    ejecutar = _guardar(tipo, ResultadoEnvio(estado, 'baja:41'))
+    assert ejecutar.call_args.args[1] == ('ANULADO', estado_baja, 'baja:41', 5)
+
+
+def test_consulta_de_baja_que_no_se_pudo_hacer_no_escribe():
+    ejecutar = _guardar(TipoComprobante.CONSULTA_ANULACION, ResultadoEnvio.reintentar(None, 'error 400'))
+    ejecutar.assert_not_called()
+
+
+def test_pedir_baja_de_nuevo_desde_el_dashboard():
+    with patch.object(db, '_ejecutar') as ejecutar:
+        db.actualizar_estado_baja(5, 'PENDIENTE')
+    sql, params = ejecutar.call_args.args
+    assert "codigo_cliente = 'ANULADO'" in sql
+    assert params == ('PROCESADO', 'PENDIENTE', 5)
 
 
 def test_nota_credito_y_guia():

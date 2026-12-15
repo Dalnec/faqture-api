@@ -130,18 +130,27 @@ def run_tray():
     )
 
     def health_checker():
+        import time
+
+        import estado_servicio
+
         while True:
             try:
                 ok = check_connection()
-                set_status(db_ok=ok, api_ok=ok)
-                update_tray_icon(icon, ok)
-                status_text = 'Conectado' if ok else 'Desconectado'
-                icon.title = f'Faqture - DB: {status_text}'
+                set_status(db_ok=ok)
+                corte = estado_servicio.instantanea()['corte']
+                update_tray_icon(icon, ok and not corte)
+                if not ok:
+                    icon.title = 'Faqture - DB: Desconectado'
+                elif corte:
+                    motivo = 'credenciales' if corte == 'credential' else 'conexion'
+                    icon.title = f'Faqture - API: envio detenido por {motivo}'
+                else:
+                    icon.title = 'Faqture - Conectado'
             except Exception:
-                set_status(db_ok=False, api_ok=False)
+                set_status(db_ok=False)
                 update_tray_icon(icon, False)
                 icon.title = 'Faqture - DB: Error'
-            import time
             time.sleep(30)
 
     threading.Thread(target=health_checker, daemon=True).start()

@@ -2,36 +2,76 @@
 {% block title %}Configuracion - Empresa{% endblock %}
 {% block content %}
 <div class="card">
-    <h2>Configuracion de Empresa</h2>
-    <p style="color:#888;font-size:13px;margin-bottom:16px;">
-        Configure los datos de conexion al API de eFactur (SUNAT).
+    <h2>Credenciales del proveedor ({{ config.proveedor }})</h2>
+    <p style="color:#555;font-size:13px;margin-bottom:16px;">
+        {% if config.proveedor == 'faqture' %}
+        Envío directo a Faqture. Se guardan en <code>comercial.empresa</code> y el servicio las toma en el siguiente ciclo, sin reiniciar.
+        {% else %}
+        Envío por el API legacy (eFactur). Se guardan en <code>comercial.empresa</code> y el servicio las toma en el siguiente ciclo, sin reiniciar.
+        {% endif %}
     </p>
 
     {% if saved %}
     <div class="alert alert-success">Configuracion guardada correctamente.</div>
     {% endif %}
-    {% if error is defined and error %}
+    {% if error %}
     <div class="alert alert-error">{{ error }}</div>
     {% endif %}
+    {% for aviso in avisos %}
+    <div class="alert alert-warn">{{ aviso }}</div>
+    {% endfor %}
 
     <form method="POST" action="/empresa">
         <label>
-            Token de Autenticacion (efactur_empresa)
-            <input type="text" name="efactur_empresa" value="{{ empresa[0] if empresa else '' }}" required>
-        </label>
-        <label>
             URL del API (efactur_url)
             <input type="text" name="efactur_url" value="{{ empresa[1] if empresa else '' }}" required>
+            <div class="hint">
+                {% if config.proveedor == 'faqture' %}Ejemplo: https://miempresa.faqture.com/api
+                {% else %}Ejemplo: https://faqtureapi.tsifactur.com/documents/miempresa{% endif %}
+            </div>
         </label>
+        <label>
+            Token (efactur_empresa)
+            <input type="password" name="efactur_empresa" value="{{ empresa[0] if empresa else '' }}" required autocomplete="off">
+            <div class="hint">
+                {% if config.proveedor == 'faqture' %}Token de integración de Faqture, empieza con stk_
+                {% else %}Token del API legacy{% endif %}
+            </div>
+        </label>
+        {% if config.backend_url %}
+        <div class="alert alert-warn">
+            El panel central ({{ config.backend_url }}) puede reemplazar estas credenciales si tiene un cambio pendiente para esta instalación.
+        </div>
+        {% endif %}
         <div style="margin-top:16px;">
             <button type="submit" class="btn btn-primary">Guardar Cambios</button>
-            <a href="/" style="margin-left:8px;color:#888;text-decoration:none;font-size:14px;">Cancelar</a>
+            <a href="/" style="margin-left:8px;color:#555;text-decoration:none;font-size:14px;">Cancelar</a>
         </div>
     </form>
 </div>
 
 <div class="card">
-    <h2>Informacion Actual</h2>
+    <h2>config.ini (solo lectura)</h2>
+    <p style="color:#555;font-size:13px;margin-bottom:8px;">
+        Se cambia editando <code>config.ini</code> o reinstalando; requiere reiniciar el servicio.
+    </p>
+    <div class="info-row"><span class="info-label">PROVIDER</span><span class="info-value">{{ config.proveedor }}</span></div>
+    <div class="info-row"><span class="info-label">Base de datos</span><span class="info-value">{{ config.db_name }} @ {{ config.db_host }}:{{ config.db_port }}</span></div>
+    <div class="info-row"><span class="info-label">Procesos</span><span class="info-value">
+        {% for nombre, activo in [('Facturas/Boletas', config.state_doc), ('Anulaciones', config.state_anul), ('Notas de venta', config.state_nventas), ('Notas de crédito', config.state_ncredi), ('Guías', config.state_guia)] %}
+        <span style="{{ '' if activo else 'color:#aaa;text-decoration:line-through;' }}">{{ nombre }}</span>{{ ' · ' if not loop.last }}
+        {% endfor %}
+    </span></div>
+    <div class="info-row"><span class="info-label">Envía desde</span><span class="info-value">{{ config.date_header }}</span></div>
+    <div class="info-row"><span class="info-label">BACKEND_URL</span><span class="info-value">{{ config.backend_url or 'vacío (panel central desactivado)' }}</span></div>
+    {% if config.backend_url %}
+    <div class="info-row"><span class="info-label">CLIENT_NAME · POLL_INTERVAL</span><span class="info-value">{{ config.client_name or '—' }} · {{ config.poll_interval }} s</span></div>
+    {% endif %}
+    <div class="info-row"><span class="info-label">DEBUG</span><span class="info-value">{{ 'Sí (el log muestra cada payload)' if config.debug else 'No' }}</span></div>
+</div>
+
+<div class="card">
+    <h2>Informacion de la empresa</h2>
     {% if empresa %}
     <div class="info-row">
         <span class="info-label">Direccion</span>

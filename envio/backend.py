@@ -12,6 +12,7 @@ monitoreo nunca debe detener el envío de comprobantes.
 """
 
 import time
+from datetime import datetime
 
 import requests
 
@@ -70,6 +71,8 @@ class SincronizadorConfig:
     def __init__(self, backend_url: str, reloj=time.monotonic):
         self.backend_url = backend_url
         self.pausado = False
+        self.panel_ok: bool | None = None          # resultado de la última consulta al panel
+        self.ultima_sincronizacion: datetime | None = None
         self._reloj = reloj
         self._ultima_consulta: float | None = None
 
@@ -83,6 +86,7 @@ class SincronizadorConfig:
         if self._ultima_consulta is not None and ahora - self._ultima_consulta < intervalo_segundos:
             return
         self._ultima_consulta = ahora
+        self.ultima_sincronizacion = datetime.now()
         self._actualizar_pausa()
         self._aplicar_credenciales_pendientes()
 
@@ -96,8 +100,9 @@ class SincronizadorConfig:
             if pausado != self.pausado:
                 log.info(f"[CONFIG] Envío {'PAUSADO' if pausado else 'REANUDADO'} desde el backend central")
             self.pausado = pausado
+            self.panel_ok = True
         except Exception:
-            pass
+            self.panel_ok = False
 
     def _aplicar_credenciales_pendientes(self) -> None:
         try:

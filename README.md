@@ -91,9 +91,29 @@ Para enviar una anulación con Faqture, la venta debe tener el `external_id` que
 | Resultado | Documento o nota de venta (`comercial.ventas`) | Nota de crédito (`comercial.notas_credito_debito`) | Guía (`comercial.guia`) | Anulación (`comercial.ventas`) |
 |-----------|--------------------------------------------------|-----------------------------------------------------|-------------------------|--------------------------------|
 | `REGISTRADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = PROCESADO` | `estado_declaracion = ANULADO`; `estado_declaracion_anulado = PROCESADO` |
+| `EN_ESPERA` | — | — | — | `estado_declaracion_anulado = ENVIADO` (baja enviada; se espera a SUNAT) |
 | `RECHAZADO` | `ERROR` (o `PROCESADO` si trae `external_id`) | `ERROR` (o `PROCESADO` si trae `external_id`) | `ERROR` (o `PROCESADO` si trae `external_id`) | `estado_declaracion_anulado = RECHAZADO` |
+| `SIN_RESPUESTA` | — | — | — | `estado_declaracion_anulado = ERROR` (SUNAT no respondió el ticket en 24 h) |
 | `NO_ENCONTRADO` | — | — | — | `estado_declaracion = PENDIENTE` para enviar el documento antes de anularlo |
 | `REINTENTAR` | Sin cambios | Sin cambios | Sin cambios | Sin cambios |
+
+### Seguimiento de bajas con Faqture
+
+La baja (RA para facturas, RC para boletas) es asíncrona: SUNAT devuelve un ticket y responde después. Faqture solo consulta esos tickets por su cuenta en empresas en producción, así que el servicio los sigue:
+
+1. Al pedir la baja, la venta queda con `estado_declaracion_anulado = ENVIADO` y una observación corta: `baja:41;enviada:2026-12-14 19:53;archivo:…;ticket:…;SUNAT:PENDIENTE`. El `baja:<id>` es lo que se usa para consultarla.
+2. Cada 30 minutos (proceso `CONSULTA_BAJA`, con el mismo flag `M_ANUL`) consulta las bajas en `ENVIADO`: `PROCESADO` si SUNAT la aceptó, `RECHAZADO` con el código y motivo de SUNAT si la rechazó.
+3. Si en 24 horas SUNAT no responde, queda `ERROR` y se deja de consultar.
+
+Desde el dashboard (Documentos → Anulados) se puede consultar al instante (**Consultar SUNAT**) o pedir una baja nueva (**Pedir baja de nuevo**, que la deja en `PENDIENTE`). Con el proveedor legacy no hay seguimiento: el legacy confirma la baja por su cuenta.
+
+## Dashboard
+
+Con `faqture.exe --gui` se abre en `http://127.0.0.1:5555`:
+
+- **Dashboard**: estado de la BD, del envío al API (incluye si está detenido por credenciales o conexión), del panel central y de la consulta de bajas; último error; conteos de documentos y de bajas por estado.
+- **Documentos**: listas por tipo con filtro por estado; reenvío de documentos en `ERROR`/`PENDIENTE`; en **Anulados**, el estado de la baja, su observación y las acciones de consulta y nueva baja.
+- **Configuración**: URL y token del proveedor (con avisos si no corresponden al `PROVIDER`) y un resumen de solo lectura de `config.ini`.
 
 ## Uso
 
@@ -111,7 +131,7 @@ python main.py --version
 El servicio corre en loop continuo ejecutando estos procesos en cada ciclo:
 
 1. **Documentos** — lee ventas pendientes y las envía al API
-2. **Anulaciones** — envía solicitudes de anulación
+2. **Anulaciones** — envía solicitudes de anulación; con Faqture, cada 30 min consulta a SUNAT las bajas en espera
 3. **Notas de venta** — envía notas de venta
 4. **Notas de crédito** — envía notas de crédito/débito
 5. **Guías de remisión** — envía guías

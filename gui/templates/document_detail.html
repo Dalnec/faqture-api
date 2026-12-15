@@ -33,6 +33,24 @@
 <script>
 const DOC_TYPE = '{{ doc_type }}';
 const DOC_ID = '{{ doc_id }}';
+const CONSULTA_BAJAS = {{ 'true' if proveedor == 'faqture' else 'false' }};
+
+function consultarBaja() {
+    fetch(`/api/anulaciones/${DOC_ID}/consultar`, { method: 'POST' })
+        .then(r => r.json())
+        .then(data => { alert(data.success ? (data.message || 'Baja consultada') : 'Error: ' + (data.error || 'Desconocido')); loadDetail(); })
+        .catch(() => alert('Error de conexion'));
+}
+
+function pedirBajaDeNuevo() {
+    if (!confirm('Pedir una baja nueva? Se enviara en el siguiente ciclo.')) return;
+    fetch(`/api/anulaciones/${DOC_ID}/estado`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estado: 'PENDIENTE' })
+    })
+    .then(r => r.json())
+    .then(data => { if (!data.success) alert('Error: ' + (data.error || 'Desconocido')); loadDetail(); })
+    .catch(() => alert('Error de conexion'));
+}
 
 function loadDetail() {
     fetch(`/api/documents/${DOC_TYPE}/${DOC_ID}/payload`)
@@ -74,6 +92,7 @@ function renderDetail(data) {
         html += detailItem('IGV', 'S/. ' + parseFloat(header.igv || 0).toFixed(2));
         html += detailItem('Estado', header.estado_declaracion);
         html += detailItem('External ID', header.external_id || 'N/A');
+        if (header.estado_declaracion_anulado) html += detailItem('Estado de la baja', header.estado_declaracion_anulado);
     } else if (DOC_TYPE === 'notas_credito') {
         html += detailItem('ID', header.id_notas_credito_debito);
         html += detailItem('Serie', header.serie);
@@ -112,11 +131,11 @@ function renderDetail(data) {
         html += '</tbody></table></div>';
     }
 
-    html += '<div class="detail-section"><h3>Payload JSON (enviado a SUNAT)</h3>';
+    html += '<div class="detail-section"><h3>Datos leidos de la base de datos</h3>';
     html += `<pre class="json-block">${JSON.stringify(header, null, 2)}</pre></div>`;
 
     if (response && Object.keys(response).length > 0) {
-        html += '<div class="detail-section"><h3>Respuesta Recibida</h3>';
+        html += '<div class="detail-section"><h3>Respuesta del proveedor (observaciones_declaracion)</h3>';
         html += `<pre class="json-block">${JSON.stringify(response, null, 2)}</pre></div>`;
     }
 
@@ -129,6 +148,18 @@ function renderDetail(data) {
     });
     html += `</select><button class="btn btn-secondary" onclick="updateEstado()">Cambiar Estado</button></div>`;
     html += `</div>`;
+
+    const baja = header.estado_declaracion_anulado;
+    if (DOC_TYPE === 'ventas' && baja) {
+        html += `<div class="action-bar"><span style="font-size:13px;color:#555;align-self:center;">Baja: <strong>${baja}</strong></span>`;
+        if (CONSULTA_BAJAS && (baja === 'ENVIADO' || baja === 'ERROR')) {
+            html += `<button class="btn btn-primary" onclick="consultarBaja()">Consultar SUNAT</button>`;
+        }
+        if (baja === 'RECHAZADO' || baja === 'ERROR') {
+            html += `<button class="btn btn-danger" onclick="pedirBajaDeNuevo()">Pedir baja de nuevo</button>`;
+        }
+        html += `</div>`;
+    }
 
     document.getElementById('detailContent').innerHTML = html;
 }

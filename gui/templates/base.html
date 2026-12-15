@@ -11,6 +11,12 @@
         .navbar h1 { font-size: 18px; font-weight: 600; }
         .navbar a { color: #ccc; text-decoration: none; font-size: 14px; padding: 6px 12px; border-radius: 4px; }
         .navbar a:hover, .navbar a.active { background: rgba(255,255,255,0.1); color: white; }
+        .navbar-info { margin-left: auto; color: #aaa; font-size: 12px; }
+        .navbar-info strong { color: white; text-transform: capitalize; }
+        .dot.warn { background: #f59e0b; }
+        .dot.off { background: #9ca3af; }
+        .alert-warn { background: #fef3c7; color: #92400e; }
+        .hint { color: #595959; font-size: 12px; margin-top: 4px; }
         .container { max-width: 900px; margin: 24px auto; padding: 0 16px; }
         .card { background: white; border-radius: 8px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
         .card h2 { font-size: 16px; margin-bottom: 12px; color: #555; }
@@ -44,6 +50,7 @@
         <a href="/" class="{% if request.path == '/' %}active{% endif %}">Dashboard</a>
         <a href="/documents" class="{% if request.path == '/documents' %}active{% endif %}">Documentos</a>
         <a href="/empresa" class="{% if request.path == '/empresa' %}active{% endif %}">Configuracion</a>
+        <span class="navbar-info">v{{ app_version }} · Proveedor: <strong>{{ proveedor }}</strong></span>
     </div>
     <div class="container">
         {% block content %}{% endblock %}

@@ -128,35 +128,50 @@ def read_guias_list(estado=None, page=1, per_page=100):
     return docs, total
 
 
-def read_anulados_list(page=1, per_page=100):
+def read_anulados_list(estado=None, page=1, per_page=100):
+    """Ventas con baja; `estado` filtra por estado_declaracion_anulado (PENDIENTE, ENVIADO, ...)."""
+    conditions = ["V.estado_declaracion_anulado IS NOT NULL", "V.estado_declaracion_anulado != ''"]
+    params = []
+    if estado:
+        conditions.append("V.estado_declaracion_anulado = %s")
+        params.append(estado)
+    where = " AND ".join(conditions)
     offset = (page - 1) * per_page
-    count_sql = """
-        SELECT COUNT(*)
-        FROM comercial.ventas V
-            LEFT JOIN comercial.cliente C ON C.codigo_cliente = V.codigo_cliente_anulado
-        WHERE V.estado_declaracion_anulado IS NOT NULL
-            AND V.estado_declaracion_anulado != ''
-    """
-    sql = """
+    count_sql = f"SELECT COUNT(*) FROM comercial.ventas V WHERE {where}"
+    sql = f"""
         SELECT V.id_venta, V.num_serie, V.num_documento,
                C.ruc, C.nombres_cliente, V.monto_venta,
                V.estado_declaracion, V.estado_declaracion_anulado,
-               V.observaciones_declaracion, V.fecha_hora
+               V.observaciones_declaracion, V.fecha_hora, V.fecha_anulacion
         FROM comercial.ventas V
             LEFT JOIN comercial.cliente C ON C.codigo_cliente = V.codigo_cliente_anulado
-        WHERE V.estado_declaracion_anulado IS NOT NULL
-            AND V.estado_declaracion_anulado != ''
+        WHERE {where}
         ORDER BY V.fecha_hora DESC
         LIMIT %s OFFSET %s
     """
     with get_connection() as cnx:
         with cnx.cursor() as cursor:
-            cursor.execute(count_sql)
+            cursor.execute(count_sql, params)
             total = cursor.fetchone()[0]
-            cursor.execute(sql, [per_page, offset])
+            cursor.execute(sql, params + [per_page, offset])
             cols = [d[0] for d in cursor.description]
             docs = [_serialize_row(dict(zip(cols, row))) for row in cursor.fetchall()]
     return docs, total
+
+
+def contar_por_estado(columna: str) -> dict:
+    """Conteo de comercial.ventas por estado_declaracion o estado_declaracion_anulado."""
+    if columna not in ('estado_declaracion', 'estado_declaracion_anulado'):
+        raise ValueError(columna)
+    with get_connection() as cnx:
+        with cnx.cursor() as cursor:
+            cursor.execute(
+                f"SELECT {columna}, COUNT(*) FROM comercial.ventas "
+                f"WHERE {columna} IS NOT NULL AND {columna} != '' GROUP BY {columna}"
+            )
+            conteo = {estado: total for estado, total in cursor.fetchall()}
+    conteo['total'] = sum(conteo.values())
+    return conteo
 
 
 def read_venta_payload(id_venta):
@@ -169,7 +184,8 @@ def read_venta_payload(id_venta):
                V.monto_venta, V.cod_empleado,
                MP.descripcion AS forma_pago, V.id_puntodeventa,
                V.descuento, V.igv, V.id_tipopago, V.numero_placa,
-               V.estado_declaracion, V.observaciones_declaracion, V.external_id
+               V.estado_declaracion, V.estado_declaracion_anulado,
+               V.observaciones_declaracion, V.external_id
         FROM comercial.ventas V
             LEFT JOIN comercial.tipodocumento TD ON TD.id_tipodocumento = V.id_tipodocumento
             LEFT JOIN comercial.cliente C ON C.codigo_cliente = V.codigo_cliente_anulado
@@ -281,7 +297,7 @@ def read_venta_by_id(id_venta):
             cursor.execute("""
                 SELECT V.id_venta, V.num_serie, V.num_documento,
                        C.ruc, C.nombres_cliente, V.monto_venta,
-                       V.estado_declaracion, V.observaciones_declaracion,
+                       V.estado_declaracion, V.estado_declaracion_anulado, V.observaciones_declaracion,
                        V.fecha_hora, V.external_id, TD.codigo_sunat
                 FROM comercial.ventas V
                     LEFT JOIN comercial.cliente C ON C.codigo_cliente = V.codigo_cliente_anulado

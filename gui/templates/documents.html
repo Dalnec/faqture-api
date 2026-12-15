@@ -5,14 +5,8 @@
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
         <h2 style="margin:0;">Documentos</h2>
         <div style="display:flex;gap:8px;">
-            <select id="filterEstado" onchange="loadDocs()" style="padding:6px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px;">
-                <option value="">Todos los estados</option>
-                <option value="PENDIENTE" {{ 'selected' if estado == 'PENDIENTE' }}>Pendiente</option>
-                <option value="PROCESADO" {{ 'selected' if estado == 'PROCESADO' }}>Procesado</option>
-                <option value="ERROR" {{ 'selected' if estado == 'ERROR' }}>Error</option>
-                <option value="ANULADO" {{ 'selected' if estado == 'ANULADO' }}>Anulado</option>
-                <option value="NO DECLARAR" {{ 'selected' if estado == 'NO DECLARAR' }}>No Declarar</option>
-            </select>
+            <select id="filterEstado" onchange="currentPage=1;loadDocs()" aria-label="Filtrar por estado"
+                    style="padding:6px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px;"></select>
             <input type="text" id="filterSerie" placeholder="Serie..." onkeyup="loadDocs()"
                    value="{{ serie or '' }}" style="padding:6px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px;width:80px;">
             <input type="date" id="filterFecha" onchange="loadDocs()"
@@ -61,6 +55,7 @@
 </div>
 
 <style>
+    .container { max-width: 1240px; }
     .tab-btn { padding:8px 16px; border:none; background:none; cursor:pointer; font-size:13px; color:#888; border-bottom:2px solid transparent; margin-bottom:-2px; }
     .tab-btn:hover { color:#333; }
     .tab-btn.active { color:#1a1a2e; border-bottom-color:#1a1a2e; font-weight:600; }
@@ -76,6 +71,9 @@
     .badge-anulado { background:#e5e7eb; color:#374151; }
     .badge-nodeclarar { background:#dbeafe; color:#1e40af; }
     .badge-default { background:#f3f4f6; color:#374151; }
+    .badge-enviado { background:#e0e7ff; color:#3730a3; }
+    .badge-rechazado { background:#fee2e2; color:#991b1b; }
+    .obs { max-width:260px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#555; font-size:12px; }
     .action-btn { padding:3px 8px; border:1px solid #ddd; border-radius:4px; background:white; cursor:pointer; font-size:11px; color:#555; }
     .action-btn:hover { background:#f3f4f6; border-color:#bbb; }
     .action-btn.primary { background:#1a1a2e; color:white; border-color:#1a1a2e; }
@@ -95,12 +93,29 @@
 let currentTab = '{{ tab or "ventas" }}';
 let currentPage = 1;
 let totalPages = 1;
+const CONSULTA_BAJAS = {{ 'true' if consulta_bajas else 'false' }};
+
+// Estados por pestaña: en "Anulados" se filtra por el estado de la baja (estado_declaracion_anulado).
+const ESTADOS_DOC = [['PENDIENTE','Pendiente'], ['PROCESADO','Procesado'], ['ERROR','Error'], ['ANULADO','Anulado'], ['NO DECLARAR','No Declarar']];
+const ESTADOS_BAJA = [['PENDIENTE','Por pedir'], ['ENVIADO','Esperando SUNAT'], ['PROCESADO','Aceptada'], ['RECHAZADO','Rechazada'], ['ERROR','Sin respuesta 24 h']];
+
+function renderFiltroEstado(seleccionado) {
+    const opciones = currentTab === 'anulados' ? ESTADOS_BAJA : ESTADOS_DOC;
+    const select = document.getElementById('filterEstado');
+    select.innerHTML = '<option value="">Todos los estados</option>' + opciones
+        .map(([v, t]) => `<option value="${v}" ${v === seleccionado ? 'selected' : ''}>${t}</option>`).join('');
+}
+
+function esc(texto) {
+    return String(texto ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 
 function switchTab(tab) {
     currentTab = tab;
     currentPage = 1;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     event.target.classList.add('active');
+    renderFiltroEstado('');
     loadDocs();
 }
 
@@ -158,7 +173,7 @@ function renderTable(docs) {
                 <td>${d.ruc || ''}</td>
                 <td>${d.nombres_cliente || ''}</td>
                 <td>S/. ${parseFloat(d.monto_venta || 0).toFixed(2)}</td>
-                <td>${badgeEstado(d.estado_declaracion, 'ventas', d.id_venta)}</td>
+                <td title="${esc(d.observaciones_declaracion)}">${badgeEstado(d.estado_declaracion, 'ventas', d.id_venta)}</td>
                 <td>
                     <a href="/documents/ventas/${d.id_venta}" class="action-btn">Detalle</a>
                     <button class="action-btn" onclick='showPreview(${JSON.stringify(d)})'>JSON</button>
@@ -200,18 +215,25 @@ function renderTable(docs) {
             </tr>`;
         });
     } else if (currentTab === 'anulados') {
-        headers = '<tr><th>ID</th><th>Serie</th><th>Numero</th><th>RUC</th><th>Cliente</th><th>Monto</th><th>Estado</th><th>Estado Anul.</th><th>Acciones</th></tr>';
+        headers = '<tr><th>ID</th><th>Serie</th><th>Numero</th><th>Cliente</th><th>Monto</th><th>Anulada</th><th>Baja</th><th>Observación</th><th>Acciones</th></tr>';
         docs.forEach(d => {
+            const baja = d.estado_declaracion_anulado;
+            const consultar = CONSULTA_BAJAS && (baja === 'ENVIADO' || baja === 'ERROR');
+            const pedirDeNuevo = baja === 'RECHAZADO' || baja === 'ERROR';
             rows += `<tr>
                 <td>${d.id_venta || ''}</td>
                 <td>${d.num_serie || ''}</td>
                 <td>${d.num_documento || ''}</td>
-                <td>${d.ruc || ''}</td>
-                <td>${d.nombres_cliente || ''}</td>
+                <td>${esc(d.nombres_cliente)}</td>
                 <td>S/. ${parseFloat(d.monto_venta || 0).toFixed(2)}</td>
-                <td>${badgeEstado(d.estado_declaracion)}</td>
-                <td>${badgeEstado(d.estado_declaracion_anulado)}</td>
-                <td><button class="action-btn" onclick='showPreview(${JSON.stringify(d)})'>JSON</button></td>
+                <td>${(d.fecha_anulacion || '').replace('T', ' ').substring(0, 16)}</td>
+                <td>${badgeEstado(baja, 'anulados', d.id_venta)}</td>
+                <td class="obs" title="${esc(d.observaciones_declaracion)}">${esc(d.observaciones_declaracion)}</td>
+                <td style="white-space:nowrap;">
+                    <a href="/documents/ventas/${d.id_venta}" class="action-btn">Detalle</a>
+                    ${consultar ? `<button class="action-btn primary" onclick="consultarBaja(${d.id_venta})">Consultar SUNAT</button>` : ''}
+                    ${pedirDeNuevo ? `<button class="action-btn danger" onclick="cambiarEstadoBaja(${d.id_venta}, 'PENDIENTE')">Pedir baja de nuevo</button>` : ''}
+                </td>
             </tr>`;
         });
     }
@@ -228,12 +250,16 @@ function badgeEstado(estado, docType, docId) {
         'ERROR': 'badge-error',
         'ANULADO': 'badge-anulado',
         'NO DECLARAR': 'badge-nodeclarar',
+        'ENVIADO': 'badge-enviado',
+        'RECHAZADO': 'badge-rechazado',
     };
     const cls = map[estado] || 'badge-default';
+    if (!docType) return `<span class="badge ${cls}">${estado}</span>`;
     return `<span class="badge ${cls}" onclick="editEstado('${docType}', ${docId}, '${estado}')">${estado}</span>`;
 }
 
 function editEstado(docType, docId, currentEstado) {
+    if (docType === 'anulados') return editEstadoBaja(docId, currentEstado);
     const options = ['PENDIENTE', 'PROCESADO', 'ERROR', 'ANULADO', 'NO DECLARAR'];
     const newEstado = prompt(`Cambiar estado de ${docType}/${docId}:\n\nEstado actual: ${currentEstado}\n\nOpciones: ${options.join(', ')}`, currentEstado);
     if (!newEstado || newEstado === currentEstado) return;
@@ -255,6 +281,38 @@ function editEstado(docType, docId, currentEstado) {
         }
     })
     .catch(e => alert('Error de conexion'));
+}
+
+function editEstadoBaja(docId, actual) {
+    const opciones = ESTADOS_BAJA.map(([v]) => v);
+    const nuevo = prompt(`Estado de la baja de la venta ${docId} (actual: ${actual})\n\n` +
+        'PENDIENTE = pedir una baja nueva\nENVIADO = volver a consultar la baja guardada\n' +
+        'PROCESADO / RECHAZADO / ERROR = marcar a mano\n\nOpciones: ' + opciones.join(', '), actual);
+    if (!nuevo || nuevo === actual) return;
+    if (!opciones.includes(nuevo)) { alert('Estado invalido. Opciones: ' + opciones.join(', ')); return; }
+    cambiarEstadoBaja(docId, nuevo, true);
+}
+
+function cambiarEstadoBaja(docId, estado, confirmado) {
+    if (!confirmado && !confirm(estado === 'PENDIENTE'
+        ? `Pedir una baja nueva para la venta ${docId}? Se enviara en el siguiente ciclo.`
+        : `Cambiar la baja de la venta ${docId} a ${estado}?`)) return;
+    fetch(`/api/anulaciones/${docId}/estado`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estado })
+    })
+    .then(r => r.json())
+    .then(data => data.success ? loadDocs() : alert('Error: ' + (data.error || 'Desconocido')))
+    .catch(() => alert('Error de conexion'));
+}
+
+function consultarBaja(docId) {
+    fetch(`/api/anulaciones/${docId}/consultar`, { method: 'POST' })
+        .then(r => r.json())
+        .then(data => {
+            alert(data.success ? (data.message || 'Baja consultada') : 'Error: ' + (data.error || 'Desconocido'));
+            loadDocs();
+        })
+        .catch(() => alert('Error de conexion'));
 }
 
 function resendDoc(docId) {
@@ -317,6 +375,7 @@ function closePreview(e) {
     }
 }
 
+renderFiltroEstado('{{ estado or "" }}');
 loadDocs();
 </script>
 {% endblock %}
