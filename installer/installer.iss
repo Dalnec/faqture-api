@@ -380,8 +380,7 @@ begin
   // === Page 5: Dashboard ===
   GuiPage := CreateCustomPage(OptPage.ID,
     'Dashboard',
-    'Panel web para ver el estado del envío, documentos y anulaciones',
-    '');
+    'Panel web para ver el estado del envío, documentos y anulaciones');
   GuiDashboardCheck := NuevoCheck(GuiPage, 'Iniciar el dashboard con el servicio (DASHBOARD)', ScaleY(10), True);
   GuiAccesoCheck := NuevoCheck(GuiPage, 'Crear acceso directo "Faqture Dashboard" en el escritorio y el menú Inicio (SHORTCUT)',
     GuiDashboardCheck.Top + ScaleY(25), True);
