@@ -57,7 +57,7 @@ class EmisorFaqture:
             if comprobante.tipo is TipoComprobante.GUIA:
                 resultado = self.cliente.dispatches.issue(adaptar_guia(comprobante.payload))
             else:
-                resultado = self.cliente.documents.issue_safely(comprobante.payload)
+                resultado = self._emitir_documento(comprobante.payload)
             return _resultado_emision(comprobante, resultado)
         except FaqtureError as e:
             return _resultado_error(e, comprobante.tipo)
@@ -65,6 +65,26 @@ class EmisorFaqture:
             # issue_safely exige serie y número explícitos; el SDK valida antes de enviar.
             return ResultadoEnvio(EstadoEnvio.RECHAZADO, json.dumps({'error': str(e)}),
                                   error=str(e), categoria_error=CategoriaError.RECHAZO)
+
+    def _emitir_documento(self, payload: dict[str, Any]) -> IssueResult:
+        """Emite; si Faqture ya lo tiene registrado, devuelve el existente (mismo trato que el legacy).
+
+        Pasa al anular en el POS una venta ya declarada: el POS la vuelve a dejar para envío
+        (estado ANULADO) y el proceso ENVIO la reenvía antes de pedir la baja.
+        """
+        try:
+            return self.cliente.documents.issue_safely(payload)
+        except BusinessRuleError as error:
+            if _YA_REGISTRADO not in str(error).lower():
+                raise
+            try:
+                return self.cliente.documents.status(
+                    serie=str(payload.get('serie_documento')),
+                    number=payload.get('numero_documento'),
+                    document_type=payload.get('codigo_tipo_documento'),
+                )
+            except NotFoundError:
+                raise error from None
 
     def _anular(self, comprobante: Comprobante) -> ResultadoEnvio:
         datos = comprobante.payload
@@ -142,6 +162,8 @@ def _resultado_error(error: FaqtureError, tipo: TipoComprobante) -> ResultadoEnv
         error=str(detalle), categoria_error=CategoriaError.RECHAZO,
     )
 
+
+_YA_REGISTRADO = 'ya se encuentra registrado'
 
 # Fallos internos de Faqture (p. ej. su base de datos) que a veces llegan como 400 en vez de 500.
 _MARCAS_FALLA_SERVIDOR = ('failed query', 'internal server error')

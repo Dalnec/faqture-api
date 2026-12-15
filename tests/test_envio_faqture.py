@@ -149,3 +149,29 @@ def test_falla_interna_de_faqture_como_400_se_reintenta(factura):
 
     assert resultado.estado is EstadoEnvio.REINTENTAR
     assert resultado.categoria_error is CategoriaError.CONEXION
+
+
+_YA_REGISTRADO = {'message': 'El comprobante F001-100 ya se encuentra registrado y no puede ser modificado.',
+                  'error': 'Bad Request', 'statusCode': 400}
+
+
+def test_documento_ya_registrado_devuelve_el_existente(factura):
+    # Venta anulada en el POS que ya estaba declarada: se reenvía antes de pedir la baja.
+    emisor, sesion = _emisor(FakeResponse(400, _YA_REGISTRADO),
+                             FakeResponse(200, respuesta_faqture('document-accepted.json')))
+    resultado = emisor.enviar(factura)
+
+    assert resultado.estado is EstadoEnvio.REGISTRADO
+    assert resultado.external_id
+    consulta = sesion.llamadas[1]
+    assert (consulta['method'], consulta['url']) == ('GET', f'{BASE}/documents/status')
+    assert consulta['params']['serie'] == 'F001'
+
+
+def test_ya_registrado_pero_no_encontrado_queda_rechazado(factura):
+    emisor, _ = _emisor(FakeResponse(400, _YA_REGISTRADO),
+                        FakeResponse(404, {'message': 'Documento no encontrado', 'statusCode': 404}))
+    resultado = emisor.enviar(factura)
+
+    assert resultado.estado is EstadoEnvio.RECHAZADO
+    assert 'ya se encuentra registrado' in resultado.error

@@ -39,6 +39,8 @@ SQL_CABECERA = """
         INNER JOIN comercial.direcciones D ON D.id_direcciones = V.id_direcciones
         INNER JOIN comercial.metodo_pago MP ON MP.id_metodo_pago = V.id_metodo_pago
     WHERE V.estado_declaracion = ANY(%s)
+        -- ANULADO solo mientras la baja está pendiente: las ya anuladas (anulado = PROCESADO) no se reenvían
+        AND (V.estado_declaracion <> 'ANULADO' OR V.estado_declaracion_anulado = 'PENDIENTE')
         AND V.num_serie NOT IN ('PRE')
         AND TD.codigo_sunat = ANY(%s)
         AND V.fecha_hora >= %s
