@@ -87,9 +87,12 @@ def main_gui() -> None:
             log.error(f'Error crítico en el loop de envío: {e}', exc_info=True)
 
     threading.Thread(target=loop_protegido, name='envio', daemon=True).start()
-    # El dashboard arranca siempre: como servicio de Windows (sesión 0) el ícono de la bandeja
-    # no se ve en el escritorio del usuario, pero http://127.0.0.1:5555 sí es accesible.
-    iniciar_dashboard()
+    # Como servicio de Windows (sesión 0) el ícono de la bandeja no se ve en el escritorio del
+    # usuario: el dashboard (http://127.0.0.1:5555) es la forma de ver el estado. [GUI] DASHBOARD.
+    if config.dashboard:
+        iniciar_dashboard()
+    else:
+        log.info('[GUI] Dashboard desactivado ([GUI] DASHBOARD = False)')
     try:
         run_tray()
     except Exception as e:

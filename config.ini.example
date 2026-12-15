@@ -40,3 +40,9 @@ POLL_INTERVAL = 300
 
 [CLIENT]
 CLIENT_NAME = Nombre descriptivo del cliente
+
+[GUI]
+; Levantar el dashboard web (http://127.0.0.1:5555) al iniciar el servicio
+DASHBOARD = True
+; El instalador crea el acceso directo "Faqture Dashboard" en el escritorio y el menú Inicio
+SHORTCUT = True

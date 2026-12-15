@@ -54,6 +54,9 @@ class Config:
     poll_interval: int = 300
     # [CLIENT]
     client_name: str = ''
+    # [GUI]
+    dashboard: bool = True       # levantar el dashboard web (http://127.0.0.1:5555) con el servicio
+    acceso_directo: bool = True  # (lo usa el instalador) acceso directo "Faqture Dashboard"
 
 
 def _leer_texto(path: Path) -> str:
@@ -102,6 +105,8 @@ def load_config(path: Path | str = CONFIG_FILE) -> Config:
         backend_url=ini.get('BACKEND', 'BACKEND_URL', fallback='').strip().rstrip('/'),
         poll_interval=ini.getint('BACKEND', 'POLL_INTERVAL', fallback=300),
         client_name=ini.get('CLIENT', 'CLIENT_NAME', fallback=''),
+        dashboard=ini.getboolean('GUI', 'DASHBOARD', fallback=True),
+        acceso_directo=ini.getboolean('GUI', 'SHORTCUT', fallback=True),
     )
 
 

@@ -109,7 +109,15 @@ Desde el dashboard (Documentos → Anulados) se puede consultar al instante (**C
 
 ## Dashboard
 
-El servicio (`faqture.exe --gui`, como lo instala el Setup) levanta el dashboard al arrancar en **http://127.0.0.1:5555**, solo accesible desde el mismo equipo. El instalador deja el acceso directo **Faqture Dashboard** en el escritorio y en el menú Inicio. Como servicio de Windows el ícono de la bandeja no se ve, pero el dashboard funciona igual.
+El servicio (`faqture.exe --gui`, como lo instala el Setup) levanta el dashboard al arrancar en **http://127.0.0.1:5555**, solo accesible desde el mismo equipo. Como servicio de Windows el ícono de la bandeja no se ve, pero el dashboard funciona igual. Se configura en `config.ini` y en la página **Dashboard** del instalador:
+
+```ini
+[GUI]
+DASHBOARD = True   ; levantar el dashboard con el servicio (requiere reiniciar el servicio)
+SHORTCUT = True    ; el instalador crea "Faqture Dashboard" en el escritorio y el menú Inicio
+```
+
+`SHORTCUT` se aplica al instalar o actualizar: con `False` (o con `DASHBOARD = False`) el instalador no crea el acceso directo y borra el de una instalación anterior.
 
 - **Dashboard**: estado de la BD, del envío al API (incluye si está detenido por credenciales o conexión), del panel central y de la consulta de bajas; último error; conteos de documentos y de bajas por estado.
 - **Documentos**: listas por tipo con filtro por estado; reenvío de documentos en `ERROR`/`PENDIENTE`; en **Anulados**, el estado de la baja, su observación y las acciones de consulta y nueva baja.
@@ -420,6 +428,7 @@ El instalador (Inno Setup) realiza:
    | Configuración de Backup | `[BACKUP]` BU_NAME, BU_TIME, BU_TIME2, BU_STATE, BU_DRIVE |
    | Procesos Habilitados | `[MAIN]` M_DOC, M_ANUL, M_NCREDI, M_NVENTAS, M_GUIA |
    | Opciones de Aplicación | `[MODELS]` DATE_HEADER, `[API]` PROVIDER (legacy / faqture), SSL_VERIFY, `[APP]` DEBUG |
+   | Dashboard | `[GUI]` DASHBOARD, SHORTCUT |
    | Monitoreo Central | `[BACKEND]` BACKEND_URL, POLL_INTERVAL, `[CLIENT]` CLIENT_NAME (por defecto, el nombre del equipo) |
 
    La URL y el token del proveedor no van en `config.ini`: se configuran en `comercial.empresa` o en el dashboard (`/empresa`).

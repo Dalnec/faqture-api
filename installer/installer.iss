@@ -54,10 +54,15 @@ Source: "..\dist\version.txt"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{app}\logs"; Permissions: users-modify
 Name: "{group}"
 
+[InstallDelete]
+; Si se desactivó el acceso directo ([GUI] SHORTCUT = False o sin dashboard), se quita el de una instalación anterior
+Type: files; Name: "{group}\Faqture Dashboard.url"; Check: not CrearAccesoDirecto
+Type: files; Name: "{commondesktop}\Faqture Dashboard.url"; Check: not CrearAccesoDirecto
+
 [INI]
 ; Accesos directos al dashboard (el servicio lo levanta en http://127.0.0.1:5555)
-Filename: "{group}\Faqture Dashboard.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:5555"
-Filename: "{commondesktop}\Faqture Dashboard.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:5555"
+Filename: "{group}\Faqture Dashboard.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:5555"; Check: CrearAccesoDirecto
+Filename: "{commondesktop}\Faqture Dashboard.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:5555"; Check: CrearAccesoDirecto
 
 [UninstallDelete]
 Type: files; Name: "{group}\Faqture Dashboard.url"
@@ -116,6 +121,11 @@ var
   ProveedorLabel: TNewStaticText;
   ProveedorLegacy: TNewRadioButton;
   ProveedorFaqture: TNewRadioButton;
+  // Dashboard page
+  GuiPage: TWizardPage;
+  GuiDashboardCheck: TNewCheckBox;
+  GuiAccesoCheck: TNewCheckBox;
+  GuiNota: TNewStaticText;
   // Backend (monitoreo central) page
   BackendPage: TInputQueryWizardPage;
   // Final page
@@ -201,6 +211,9 @@ begin
   else
     ProveedorLegacy.Checked := True;
 
+  GuiDashboardCheck.Checked := IniBool('GUI', 'DASHBOARD', GuiDashboardCheck.Checked);
+  GuiAccesoCheck.Checked := IniBool('GUI', 'SHORTCUT', GuiAccesoCheck.Checked);
+
   BackendPage.Values[0] := IniTexto('BACKEND', 'BACKEND_URL', BackendPage.Values[0]);
   BackendPage.Values[1] := IniTexto('CLIENT', 'CLIENT_NAME', BackendPage.Values[1]);
   BackendPage.Values[2] := IniTexto('BACKEND', 'POLL_INTERVAL', BackendPage.Values[2]);
@@ -249,9 +262,30 @@ begin
   EscribirClave('BACKEND', 'BACKEND_URL', Trim(BackendPage.Values[0]));
   EscribirClave('BACKEND', 'POLL_INTERVAL', Trim(BackendPage.Values[2]));
   EscribirClave('CLIENT', 'CLIENT_NAME', Trim(BackendPage.Values[1]));
+
+  EscribirClave('GUI', 'DASHBOARD', BoolToStr(GuiDashboardCheck.Checked));
+  EscribirClave('GUI', 'SHORTCUT', BoolToStr(GuiAccesoCheck.Checked));
+end;
+
+{ Acceso directo "Faqture Dashboard": solo si el dashboard está activo. En una actualización
+  silenciosa manda lo que ya dice config.ini (el asistente no se mostró). }
+function CrearAccesoDirecto: Boolean;
+begin
+  if WizardSilent and FileExists(ConfigPath) then
+    Result := IniBool('GUI', 'DASHBOARD', True) and IniBool('GUI', 'SHORTCUT', True)
+  else
+    Result := GuiDashboardCheck.Checked and GuiAccesoCheck.Checked;
 end;
 
 { ---------------------------------------------------------------- asistente }
+
+{ Sin dashboard no tiene sentido el acceso directo. }
+procedure AlCambiarDashboard(Sender: TObject);
+begin
+  GuiAccesoCheck.Enabled := GuiDashboardCheck.Checked;
+  if not GuiDashboardCheck.Checked then
+    GuiAccesoCheck.Checked := False;
+end;
 
 function NuevoCheck(Page: TWizardPage; const Caption: String; Top: Integer; Checked: Boolean): TNewCheckBox;
 begin
@@ -343,8 +377,26 @@ begin
   SSLCheck := NuevoCheck(OptPage, 'Verificar certificados SSL del API legacy (SSL_VERIFY)',
     DebugCheck.Top + ScaleY(25), False);
 
-  // === Page 5: Monitoreo central ===
-  BackendPage := CreateInputQueryPage(OptPage.ID,
+  // === Page 5: Dashboard ===
+  GuiPage := CreateCustomPage(OptPage.ID,
+    'Dashboard',
+    'Panel web para ver el estado del envío, documentos y anulaciones',
+    '');
+  GuiDashboardCheck := NuevoCheck(GuiPage, 'Iniciar el dashboard con el servicio (DASHBOARD)', ScaleY(10), True);
+  GuiAccesoCheck := NuevoCheck(GuiPage, 'Crear acceso directo "Faqture Dashboard" en el escritorio y el menú Inicio (SHORTCUT)',
+    GuiDashboardCheck.Top + ScaleY(25), True);
+  GuiAccesoCheck.Width := ScaleX(410);
+  GuiDashboardCheck.OnClick := @AlCambiarDashboard;
+  GuiNota := TNewStaticText.Create(GuiPage.Surface);
+  GuiNota.Parent := GuiPage.Surface;
+  GuiNota.Left := ScaleX(20);
+  GuiNota.Top := GuiAccesoCheck.Top + ScaleY(35);
+  GuiNota.Width := ScaleX(400);
+  GuiNota.WordWrap := True;
+  GuiNota.Caption := 'El dashboard se abre en el navegador en http://127.0.0.1:5555 (solo desde este equipo).';
+
+  // === Page 6: Monitoreo central ===
+  BackendPage := CreateInputQueryPage(GuiPage.ID,
     'Monitoreo Central',
     'Panel central de errores, pausa remota y cambio remoto de credenciales',
     'Deje BACKEND_URL vacío para no reportar al panel.');
@@ -370,6 +422,8 @@ begin
   // {app} ya está definido después de elegir la carpeta: si hay config.ini, se muestran sus valores.
   if CurPageID = DBPage.ID then
     CargarConfigExistente;
+  if CurPageID = GuiPage.ID then
+    GuiAccesoCheck.Enabled := GuiDashboardCheck.Checked;
 end;
 
 function ShouldStartService: Boolean;

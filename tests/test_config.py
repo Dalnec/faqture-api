@@ -53,6 +53,8 @@ def test_valores_por_defecto_de_secciones_opcionales(tmp_path):
     assert config.backend_url == ''
     assert config.poll_interval == 300
     assert config.client_name == ''
+    assert config.dashboard is True
+    assert config.acceso_directo is True
 
 
 def test_proveedor_faqture_y_backend(tmp_path):
@@ -105,3 +107,9 @@ def test_lee_config_utf8_con_bom(tmp_path):
     ruta = tmp_path / 'config.ini'
     ruta.write_bytes((INI_MINIMO + '\n[CLIENT]\nCLIENT_NAME=Botica Niño\n').encode('utf-8-sig'))
     assert load_config(ruta).client_name == 'Botica Niño'
+
+
+def test_seccion_gui(tmp_path):
+    config = load_config(_escribir(tmp_path, "\n[GUI]\nDASHBOARD = False\nSHORTCUT = False\n"))
+    assert config.dashboard is False
+    assert config.acceso_directo is False

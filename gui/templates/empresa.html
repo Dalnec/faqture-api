@@ -67,6 +67,7 @@
     {% if config.backend_url %}
     <div class="info-row"><span class="info-label">CLIENT_NAME · POLL_INTERVAL</span><span class="info-value">{{ config.client_name or '—' }} · {{ config.poll_interval }} s</span></div>
     {% endif %}
+    <div class="info-row"><span class="info-label">Dashboard · acceso directo</span><span class="info-value">{{ 'Sí' if config.dashboard else 'No' }} · {{ 'Sí' if config.acceso_directo else 'No' }}</span></div>
     <div class="info-row"><span class="info-label">DEBUG</span><span class="info-value">{{ 'Sí (el log muestra cada payload)' if config.debug else 'No' }}</span></div>
 </div>
 
