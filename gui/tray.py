@@ -55,22 +55,29 @@ def _show_status(icon, item):
     time.sleep(5)
 
 
-def _start_web(icon, item):
+def iniciar_dashboard() -> bool:
+    """Levanta el dashboard en http://127.0.0.1:5555. Devuelve True si queda corriendo."""
     global _web_running, _web_thread, _web_server
     if _web_running:
-        return
+        return True
     try:
         from gui.dashboard import app
         from werkzeug.serving import make_server
-        _web_running = True
         _web_server = make_server('127.0.0.1', TRAY_PORT, app)
-        _web_thread = threading.Thread(target=_web_server.serve_forever, daemon=True)
+        _web_thread = threading.Thread(target=_web_server.serve_forever, name='dashboard', daemon=True)
         _web_thread.start()
-        icon.title = f'Faqture - Servidor activo en :{TRAY_PORT}'
+        _web_running = True
         log.info(f'[GUI] Dashboard iniciado en http://127.0.0.1:{TRAY_PORT}')
+        return True
     except Exception as e:
         _web_running = False
-        log.error(f'[GUI] Error iniciando servidor: {e}')
+        log.error(f'[GUI] Error iniciando el dashboard en el puerto {TRAY_PORT}: {e}')
+        return False
+
+
+def _start_web(icon, item):
+    if iniciar_dashboard():
+        icon.title = f'Faqture - Servidor activo en :{TRAY_PORT}'
 
 
 def _stop_web(icon, item):
@@ -155,5 +162,5 @@ def run_tray():
 
     threading.Thread(target=health_checker, daemon=True).start()
 
-    log.info('[GUI] Tray icon iniciado. Use el menu para iniciar el servidor web.')
+    log.info('[GUI] Icono de bandeja iniciado.')
     icon.run()

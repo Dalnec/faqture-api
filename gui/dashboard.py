@@ -27,7 +27,7 @@ _db_status = False
 
 
 def set_status(db_ok: bool):
-    """La bandeja informa el estado de la BD cada 30 s (se usa en /api/status)."""
+    """La bandeja informa el estado de la BD cada 30 s (las páginas lo vuelven a comprobar)."""
     global _db_status
     _db_status = db_ok
 
@@ -220,7 +220,7 @@ def api_consultar_baja(doc_id):
 @app.route('/api/status')
 def api_status():
     servicio = _servicio()
-    return jsonify({'db': _db_status, 'api': servicio['api_ok'], 'servicio': servicio})
+    return jsonify({'db': _db_conectada(), 'api': servicio['api_ok'], 'servicio': servicio})
 
 
 # ---------------------------------------------------------------- apoyo

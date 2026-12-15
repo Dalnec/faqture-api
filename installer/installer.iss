@@ -24,6 +24,7 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
 OutputDir=dist
 OutputBaseFilename=Faqture-{#APP_VERSION}-Setup
 Compression=lzma2/ultra64
@@ -51,6 +52,16 @@ Source: "..\dist\version.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 Name: "{app}\logs"; Permissions: users-modify
+Name: "{group}"
+
+[INI]
+; Accesos directos al dashboard (el servicio lo levanta en http://127.0.0.1:5555)
+Filename: "{group}\Faqture Dashboard.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:5555"
+Filename: "{commondesktop}\Faqture Dashboard.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:5555"
+
+[UninstallDelete]
+Type: files; Name: "{group}\Faqture Dashboard.url"
+Type: files; Name: "{commondesktop}\Faqture Dashboard.url"
 
 [Run]
 ; Install Faqture service via NSSM

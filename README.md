@@ -109,7 +109,7 @@ Desde el dashboard (Documentos → Anulados) se puede consultar al instante (**C
 
 ## Dashboard
 
-Con `faqture.exe --gui` se abre en `http://127.0.0.1:5555`:
+El servicio (`faqture.exe --gui`, como lo instala el Setup) levanta el dashboard al arrancar en **http://127.0.0.1:5555**, solo accesible desde el mismo equipo. El instalador deja el acceso directo **Faqture Dashboard** en el escritorio y en el menú Inicio. Como servicio de Windows el ícono de la bandeja no se ve, pero el dashboard funciona igual.
 
 - **Dashboard**: estado de la BD, del envío al API (incluye si está detenido por credenciales o conexión), del panel central y de la consulta de bajas; último error; conteos de documentos y de bajas por estado.
 - **Documentos**: listas por tipo con filtro por estado; reenvío de documentos en `ERROR`/`PENDIENTE`; en **Anulados**, el estado de la baja, su observación y las acciones de consulta y nueva baja.
