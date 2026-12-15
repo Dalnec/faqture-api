@@ -3,7 +3,7 @@ from datetime import datetime
 from dominio import TipoComprobante
 from models.comercial.base_models import DetalleVenta, Venta
 from models.comercial.ventas import (
-    OpcionesVenta, construir_payload, item_exonerado, item_gratuito, item_gravado,
+    DOCUMENTOS, NOTAS_VENTA, OpcionesVenta, construir_payload, item_exonerado, item_gratuito, item_gravado,
 )
 
 
@@ -165,6 +165,28 @@ class TestConstruirPayload:
         result = self._generate([venta], redondear_cantidad=False)
 
         assert result[0]['items'][0]['cantidad'] == 2.567
+
+    def test_factura_conserva_fraccion_de_cantidad(self):
+        # Rechazo SUNAT 3270: con 0.12 en vez de 0.125, 10 / 0.12 = 83.33 no coincide con el precio 80.
+        detalle = _make_detalle(cantidad=0.125, precio_producto=80, sub_total=10, monto_total=10, igv=0)
+        venta = _make_venta(igv=0, total_venta=10.0, detalle_ventas=[detalle])
+
+        item = construir_payload(venta, DOCUMENTOS)['items'][0]
+
+        assert item['cantidad'] == 0.125
+        assert item['total_valor_item'] / item['cantidad'] == item['precio_unitario'] == 80
+
+    def test_descuento_por_item_usa_la_cantidad_enviada(self):
+        detalle = _make_detalle(cantidad=0.125, precio_producto=80, sub_total=10, monto_total=9, igv=0,
+                                desc_individual=1, desc_porcentaje=10, descuento_total=1)
+        venta = _make_venta(igv=0, total_venta=9.0, detalle_ventas=[detalle])
+
+        factura = construir_payload(venta, DOCUMENTOS)['items'][0]
+        nota_venta = construir_payload(venta, NOTAS_VENTA)['items'][0]
+
+        assert factura['precio_unitario'] == 80 - 1 / 0.125
+        assert nota_venta['cantidad'] == 0.12
+        assert nota_venta['precio_unitario'] == 80 - 1 / 0.12
 
     def test_multiple_ventas(self):
         v1 = _make_venta(numero_documento=1, detalle_ventas=[_make_detalle()])

@@ -283,7 +283,7 @@ def _item_base(detalle: DetalleVenta, opciones: OpcionesVenta) -> dict[str, Any]
         'precio_unitario': detalle.precio_producto,
     }
     if detalle.desc_individual != 0 and detalle.monto_total != 0:
-        item['precio_unitario'] = detalle.precio_producto - (detalle.desc_individual / round(detalle.cantidad, 2))
+        item['precio_unitario'] = detalle.precio_producto - (detalle.desc_individual / item['cantidad'])
         item['descuentos'] = [{
             'codigo': opciones.descuento_codigo,
             'descripcion': opciones.descuento_descripcion,
