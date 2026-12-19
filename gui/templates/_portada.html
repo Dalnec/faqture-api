@@ -1,0 +1,140 @@
+{# Fragmento que se vuelve a pedir cada 15 s (/parcial/portada). #}
+<div class="actualizado">Actualizado {{ actualizado }}</div>
+
+<section class="franja" aria-label="Avisos">
+    {% if avisos %}
+    {% for aviso in avisos %}
+    <div class="aviso aviso-{{ aviso.nivel }}">
+        <span class="etiqueta">{{ 'Error' if aviso.nivel == 'error' else 'Atención' }}</span>
+        <span class="texto">{{ aviso.texto }}</span>
+        {% if aviso.destino %}<a class="btn" href="{{ aviso.destino }}">{{ aviso.boton }}</a>
+        {% elif aviso.accion %}<button class="btn" data-accion="{{ aviso.accion }}">{{ aviso.boton }}</button>{% endif %}
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="franja-ok"><span class="dot ok"></span>Todo en orden</div>
+    {% endif %}
+</section>
+
+<div class="rejilla">
+    <div class="columna">
+    <section class="card">
+        <h2>Envío <span class="sub">{{ 'Faqture' if config.proveedor == 'faqture' else 'API legacy' }}</span></h2>
+        <div class="estado-lista">
+            <div class="estado">
+                {% if pausa %}<span class="dot warn"></span><span>Pausado en esta PC</span>
+                {% elif servicio.pausado %}<span class="dot warn"></span><span>Pausado desde el panel de TSI</span>
+                {% elif servicio.corte == 'credential' %}<span class="dot error"></span><span>Credenciales rechazadas</span>
+                {% elif servicio.corte == 'connection' %}<span class="dot error"></span><span>Sin conexión con el proveedor</span>
+                {% elif not envio_activo %}<span class="dot off"></span><span>Envío desactivado en esta PC</span>
+                {% elif servicio.ultimo_ciclo %}<span class="dot ok"></span><span>Enviando con normalidad</span>
+                {% else %}<span class="dot off"></span><span>El envío no corre en este proceso</span>{% endif %}
+                <span class="detalle">Último ciclo<br>{{ servicio.ultimo_ciclo or '—' }}</span>
+            </div>
+            <div class="estado">
+                <span class="dot {{ 'ok' if db_status else 'error' }}"></span>
+                <span>Base de datos {{ 'conectada' if db_status else 'sin conexión' }}</span>
+                <span class="detalle">{{ config.db_name }}</span>
+            </div>
+            <div class="estado">
+                {% if not config.backend_url %}<span class="dot off"></span><span>Panel de TSI desactivado</span>
+                {% elif servicio.panel_ok %}<span class="dot ok"></span><span>Panel de TSI conectado</span>
+                {% elif servicio.panel_ok is none %}<span class="dot off"></span><span>Panel de TSI: aún sin consultar</span>
+                {% else %}<span class="dot error"></span><span>Panel de TSI sin respuesta</span>{% endif %}
+                <span class="detalle">{% if config.backend_url %}Consultado<br>{{ servicio.ultima_sincronizacion or '—' }}{% endif %}</span>
+            </div>
+        </div>
+        {% if servicio.ultimo_error %}
+        <div class="info-row" style="margin-top:8px;"><span class="info-label">Último error</span><span class="info-value malo">{{ servicio.ultimo_error_en }} · {{ servicio.ultimo_error[:300] }}</span></div>
+        {% endif %}
+        <div class="acciones">
+            {% if pausa %}<button class="btn btn-primary" data-accion="reanudar">Reanudar envío</button>
+            {% else %}<button class="btn" data-accion="pausar">Pausar envío</button>{% endif %}
+            <button class="btn" data-accion="probar-conexiones">Probar conexiones</button>
+        </div>
+    </section>
+
+    <section class="card">
+        {% set respaldo = servicio.respaldo %}
+        <h2>Backup
+            <span class="sub">{% if config.db_state %}diario a las {{ (respaldo.horarios or [])|join(' y ') }}{% endif %}</span>
+        </h2>
+        {% if not config.db_state %}
+        <p class="hint">Los backups están desactivados en esta PC. <span class="tecnico">[BACKUP] BU_STATE</span></p>
+        {% else %}
+        <table class="simple">
+            <thead><tr><th>Copia</th><th>Fecha</th><th>Tamaño</th>{% if config.db_drive %}<th>Google Drive</th>{% endif %}</tr></thead>
+            <tbody>
+            {% for copia in copias %}
+            <tr>
+                <td>{{ copia.hora }}<div class="tecnico">{{ copia.archivo }}</div></td>
+                <td>{{ copia.fecha or 'Aún no existe' }}</td>
+                <td>{{ copia.tamano or '—' }}</td>
+                {% if config.db_drive %}
+                <td>{% if not copia.existe %}<span class="pill pill-off">—</span>
+                    {% elif copia.pendiente and (respaldo.subida or '').startswith('Solo copia local') %}<span class="pill pill-off">Solo local</span>
+                    {% elif copia.pendiente %}<span class="pill pill-alerta">Pendiente</span>
+                    {% else %}<span class="pill pill-ok">Subida</span>{% endif %}</td>
+                {% endif %}
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <div class="info-row" style="margin-top:6px;"><span class="info-label">Próximo backup</span><span class="info-value">{{ respaldo.proximo or '—' }}</span></div>
+        {% if config.db_drive %}
+        <div class="info-row"><span class="info-label">Última subida verificada</span><span class="info-value">{{ respaldo.subido or '—' }}</span></div>
+        <div class="info-row"><span class="info-label">Estado de la subida</span><span class="info-value">{{ respaldo.subida or '—' }}</span></div>
+        {% if respaldo.huella %}
+        <div class="info-row"><span class="info-label">Huella para aprobar en el panel</span><span class="info-value"><strong>{{ respaldo.huella }}</strong></span></div>
+        {% endif %}
+        {% else %}
+        <div class="info-row"><span class="info-label">Google Drive</span><span class="info-value">Desactivado: solo copia local</span></div>
+        {% endif %}
+        {% if respaldo.error %}
+        <div class="info-row"><span class="info-label">Error</span><span class="info-value malo">{{ respaldo.error[:300] }}</span></div>
+        {% endif %}
+        <div class="acciones">
+            {% if respaldo.en_curso == 'backup' %}<span class="pill pill-alerta">Creando backup…</span>
+            {% elif respaldo.en_curso == 'subida' %}<span class="pill pill-alerta">Subiendo a Drive…</span>{% endif %}
+            <button class="btn" data-accion="backup-ahora" {{ 'disabled' if respaldo.en_curso }}>Hacer backup ahora</button>
+            {% if config.db_drive %}<button class="btn" data-accion="subir-ahora" {{ 'disabled' if respaldo.en_curso }}>Reintentar subida</button>{% endif %}
+        </div>
+        {% endif %}
+    </section>
+    </div>
+    <div class="columna">
+    <section class="card">
+        <h2>Comprobantes <span class="sub">facturas, boletas y notas de venta</span></h2>
+        <div class="stats-grid">
+            <a class="stat" href="/documents?estado=PENDIENTE"><div class="number">{{ stats.get('PENDIENTE', 0) }}</div><div class="label">Pendientes</div></a>
+            <a class="stat" href="/documents?estado=PROCESADO"><div class="number">{{ stats.get('PROCESADO', 0) }}</div><div class="label">Enviados</div></a>
+            <a class="stat" href="/documents?estado=ERROR"><div class="number {{ 'malo' if stats.get('ERROR') }}">{{ stats.get('ERROR', 0) }}</div><div class="label">Con error</div></a>
+            <a class="stat" href="/documents"><div class="number">{{ stats.get('total', 0) }}</div><div class="label">Total</div></a>
+        </div>
+        <h2 style="margin-top:16px;">Bajas <span class="sub">{% if not config.state_anul %}desactivadas{% elif config.proveedor == 'faqture' %}se consultan a SUNAT cada 30 min{% else %}las confirma el proveedor legacy{% endif %}</span></h2>
+        <div class="stats-grid">
+            <a class="stat" href="/documents?tab=anulados&estado=PENDIENTE"><div class="number">{{ bajas.get('PENDIENTE', 0) }}</div><div class="label">Por pedir</div></a>
+            <a class="stat" href="/documents?tab=anulados&estado=ENVIADO"><div class="number">{{ bajas.get('ENVIADO', 0) }}</div><div class="label">Esperando SUNAT</div></a>
+            <a class="stat" href="/documents?tab=anulados&estado=PROCESADO"><div class="number">{{ bajas.get('PROCESADO', 0) }}</div><div class="label">Aceptadas</div></a>
+            <a class="stat" href="/documents?tab=anulados&estado=RECHAZADO"><div class="number {{ 'malo' if bajas.get('RECHAZADO') }}">{{ bajas.get('RECHAZADO', 0) }}</div><div class="label">Rechazadas</div></a>
+            <a class="stat" href="/documents?tab=anulados&estado=ERROR"><div class="number {{ 'malo' if bajas.get('ERROR') }}">{{ bajas.get('ERROR', 0) }}</div><div class="label">Sin respuesta 24 h</div></a>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Esta instalación</h2>
+        <div class="info-row"><span class="info-label">Versión</span><span class="info-value">{{ app_version }}</span></div>
+        <div class="info-row"><span class="info-label">Servicio iniciado</span><span class="info-value">{{ servicio.inicio or '—' }}</span></div>
+        {% if servicio.procesos.get('CONSULTA_BAJA') %}
+        <div class="info-row"><span class="info-label">Última consulta de bajas</span><span class="info-value">{{ servicio.procesos.CONSULTA_BAJA }}</span></div>
+        {% endif %}
+        {% if empresa %}
+        <div class="info-row"><span class="info-label">URL del proveedor</span><span class="info-value">{{ empresa[1] }}</span></div>
+        {% endif %}
+        {% if config.backend_url %}
+        <div class="info-row"><span class="info-label">Nombre en el panel de TSI</span><span class="info-value">{{ config.client_name or '—' }}</span></div>
+        {% endif %}
+        <div class="acciones"><a href="/empresa" class="btn">Configuración</a><a href="/logs" class="btn">Ver logs</a></div>
+    </section>
+    </div>
+</div>

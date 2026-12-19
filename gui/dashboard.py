@@ -1,12 +1,15 @@
 import json
 from datetime import datetime
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, send_file
 
 import estado_servicio
+import pausa_local
 from app_info import APP_INFO
+from base.backup.backup import ruta_backup
+from base.backup.servicio import servicio_activo
 from base.comercial.consultas import (
-    contar_por_estado, read_anulados_list, read_guia_payload, read_guias_list, read_nota_credito_payload,
+    contar_por_estado, pendiente_mas_antiguo, read_anulados_list, read_guia_payload, read_guias_list, read_nota_credito_payload,
     read_notas_credito_list, read_venta_by_id, read_venta_payload, read_ventas_list,
 )
 from base.comercial.db import (
@@ -15,11 +18,15 @@ from base.comercial.db import (
 )
 from config import PROVEEDOR_FAQTURE, get_config
 from dominio import EstadoEnvio
+from gui import avisos as avisos_portada
+from gui import conexiones, registros, seguridad
+from gui.seguridad import requiere_clave
 from logger import get_logger
 
 log = get_logger()
 
-app = Flask(__name__, template_folder='templates')
+app = Flask(__name__, template_folder='templates', static_folder='static')
+seguridad.instalar(app)
 
 ESTADOS_BAJA = ('PENDIENTE', 'ENVIADO', 'PROCESADO', 'RECHAZADO', 'ERROR')
 
@@ -49,23 +56,63 @@ def _datos_comunes():
 
 @app.route('/')
 def dashboard():
-    return render_template(
-        'dashboard.html',
-        db_status=_db_conectada(),
-        servicio=_servicio(),
-        config=get_config(),
-        empresa=read_empresa_full(),
-        stats=_conteo('estado_declaracion'),
-        bajas=_conteo('estado_declaracion_anulado'),
-    )
+    return render_template('dashboard.html', **_datos_portada())
+
+
+@app.route('/favicon.ico')
+def favicon():
+    return '', 204
+
+
+@app.route('/parcial/portada')
+def portada_parcial():
+    """La portada se actualiza sola cada 15 s con este fragmento."""
+    return render_template('_portada.html', **_datos_portada())
+
+
+@app.route('/acceso', methods=['GET', 'POST'])
+def acceso():
+    siguiente = seguridad.destino_seguro(request.values.get('siguiente'))
+    error = None
+    if request.method == 'POST':
+        ok, error = seguridad.iniciar_sesion(request.form.get('clave', ''))
+        if ok:
+            return redirect(siguiente)
+    elif seguridad.autenticado():
+        return redirect(siguiente)
+    return render_template('acceso.html', siguiente=siguiente, error=error,
+                           sin_clave=not seguridad.leer_hash(), mensaje_sin_clave=seguridad.SIN_CLAVE)
+
+
+@app.route('/salir', methods=['POST'])
+def salir():
+    seguridad.cerrar_sesion()
+    return redirect('/')
+
+
+@app.route('/logs')
+@requiere_clave
+def logs_page():
+    return render_template('logs.html', niveles=registros.NIVELES)
+
+
+@app.route('/logs/descargar/<nombre>')
+@requiere_clave
+def logs_descargar(nombre):
+    archivo = registros.ruta(nombre)
+    if archivo is None or not archivo.exists():
+        return 'Archivo no encontrado', 404
+    return send_file(archivo, as_attachment=True, download_name=archivo.name, mimetype='text/plain')
 
 
 @app.route('/empresa', methods=['GET'])
+@requiere_clave
 def empresa_page():
     return _render_empresa(read_empresa_full())
 
 
 @app.route('/empresa', methods=['POST'])
+@requiere_clave
 def empresa_save():
     token = request.form.get('efactur_empresa', '').strip()
     url = request.form.get('efactur_url', '').strip()
@@ -156,6 +203,7 @@ def api_document_payload(doc_type, doc_id):
 
 
 @app.route('/api/documents/<int:doc_id>/status', methods=['PUT'])
+@requiere_clave
 def api_update_status(doc_id):
     data = request.get_json()
     nuevo_estado = data.get('estado')
@@ -170,6 +218,7 @@ def api_update_status(doc_id):
 
 
 @app.route('/api/documents/<int:doc_id>/resend', methods=['POST'])
+@requiere_clave
 def api_resend_venta(doc_id):
     """Vuelve a PENDIENTE una factura/boleta y la envía al instante con el proveedor configurado."""
     from models.comercial.ventas import leer_documentos
@@ -186,6 +235,7 @@ def api_resend_venta(doc_id):
 
 
 @app.route('/api/anulaciones/<int:doc_id>/estado', methods=['PUT'])
+@requiere_clave
 def api_update_estado_baja(doc_id):
     """PENDIENTE pide una baja nueva; ENVIADO vuelve a consultar la baja guardada."""
     estado = (request.get_json() or {}).get('estado')
@@ -200,6 +250,7 @@ def api_update_estado_baja(doc_id):
 
 
 @app.route('/api/anulaciones/<int:doc_id>/consultar', methods=['POST'])
+@requiere_clave
 def api_consultar_baja(doc_id):
     """Consulta ya a SUNAT (vía Faqture) el ticket de una baja, sin esperar los 30 minutos."""
     from models.comercial.anulaciones import leer_bajas_en_espera
@@ -220,7 +271,71 @@ def api_consultar_baja(doc_id):
 @app.route('/api/status')
 def api_status():
     servicio = _servicio()
-    return jsonify({'db': _db_conectada(), 'api': servicio['api_ok'], 'servicio': servicio})
+    return jsonify({'db': _db_conectada(), 'api': servicio['api_ok'], 'servicio': servicio,
+                    'pausa_local': pausa_local.leer()})
+
+
+@app.route('/api/acceso', methods=['POST'])
+def api_acceso():
+    ok, error = seguridad.iniciar_sesion((request.get_json(silent=True) or {}).get('clave', ''))
+    if not ok:
+        return jsonify({'error': error}), 401
+    return jsonify({'success': True, 'csrf': seguridad.token_csrf()})
+
+
+@app.route('/api/backup/ahora', methods=['POST'])
+@requiere_clave
+def api_backup_ahora():
+    servicio = servicio_activo()
+    if servicio is None:
+        return jsonify({'error': 'Los backups están desactivados en esta PC'}), 400
+    servicio.pedir_backup()
+    return jsonify({'success': True, 'message': 'Backup en marcha. Tarda unos segundos o minutos según la base.'})
+
+
+@app.route('/api/backup/subir', methods=['POST'])
+@requiere_clave
+def api_backup_subir():
+    servicio = servicio_activo()
+    if servicio is None or not get_config().db_drive:
+        return jsonify({'error': 'La subida a Google Drive está desactivada en esta PC'}), 400
+    servicio.pedir_subida()
+    return jsonify({'success': True, 'message': 'Reintentando la subida de las copias pendientes.'})
+
+
+@app.route('/api/pausa', methods=['POST'])
+@requiere_clave
+def api_pausar():
+    datos = request.get_json(silent=True) or {}
+    minutos = datos.get('minutos')
+    try:
+        pausa = pausa_local.pausar(int(minutos) if minutos else None, str(datos.get('motivo') or ''))
+    except (TypeError, ValueError) as e:
+        return jsonify({'error': str(e)}), 400
+    return jsonify({'success': True, 'pausa': pausa})
+
+
+@app.route('/api/pausa/reanudar', methods=['POST'])
+@requiere_clave
+def api_reanudar():
+    pausa_local.reanudar()
+    return jsonify({'success': True})
+
+
+@app.route('/api/conexiones/probar', methods=['POST'])
+def api_probar_conexiones():
+    return jsonify({'resultados': conexiones.probar_todo(get_config())})
+
+
+@app.route('/api/logs')
+@requiere_clave
+def api_logs():
+    archivo = registros.ruta(request.args.get('archivo', 'general'))
+    if archivo is None:
+        return jsonify({'error': 'Archivo inválido'}), 400
+    entradas = registros.leer_final(archivo, nivel=request.args.get('nivel', 'INFO'),
+                                    texto=request.args.get('texto', ''))
+    return jsonify({'entradas': entradas, 'archivo': archivo.name})
 
 
 # ---------------------------------------------------------------- apoyo
@@ -286,11 +401,67 @@ def _enviar_ahora(comprobante, etiqueta: str, mensaje_ok: str):
     return jsonify({'success': False, 'estado': resultado.estado.value, 'error': resultado.error})
 
 
+def _datos_portada() -> dict:
+    config = get_config()
+    db_ok = _db_conectada()
+    crudo = estado_servicio.instantanea()
+    stats = _conteo('estado_declaracion') if db_ok else {'total': 0}
+    bajas = _conteo('estado_declaracion_anulado') if db_ok else {'total': 0}
+    pausa = pausa_local.leer()
+    pendiente_desde = None
+    if db_ok and stats.get('PENDIENTE'):
+        try:
+            pendiente_desde = pendiente_mas_antiguo()
+        except Exception as e:
+            log.warning(f'[DASHBOARD] Error consultando pendientes: {e}')
+    return {
+        'config': config,
+        'db_status': db_ok,
+        'servicio': _servicio(),
+        'stats': stats,
+        'bajas': bajas,
+        'pausa': pausa,
+        'plazos': pausa_local.PLAZOS_MINUTOS,
+        'copias': _copias(config, crudo['respaldo']),
+        'empresa': read_empresa_full() if db_ok else None,
+        'avisos': avisos_portada.calcular(
+            config=config, servicio=crudo, db_ok=db_ok, stats=stats, bajas=bajas, pausa=pausa,
+            pendiente_desde=pendiente_desde, ahora=datetime.now(),
+        ),
+        'actualizado': datetime.now().strftime('%H:%M:%S'),
+        'envio_activo': any((config.state_doc, config.state_anul, config.state_ncredi, config.state_nventas,
+                             config.state_guia)),
+    }
+
+
+def _copias(config, respaldo: dict) -> list[dict]:
+    """Archivo de cada horario: fecha, tamaño y si falta subirlo."""
+    if not config.db_state:
+        return []
+    pendientes = set(respaldo.get('pendientes') or [])
+    copias = []
+    for numero, hora in enumerate(respaldo.get('horarios') or [config.db_time[:5], config.db_time2[:5]], start=1):
+        archivo = ruta_backup(config, numero)
+        existe = archivo.exists()
+        estadistica = archivo.stat() if existe else None
+        copias.append({
+            'numero': numero, 'hora': hora, 'archivo': archivo.name, 'existe': existe,
+            'fecha': datetime.fromtimestamp(estadistica.st_mtime).strftime('%d/%m %H:%M') if estadistica else None,
+            'tamano': f'{estadistica.st_size / 1024 / 1024:.1f} MB' if estadistica else None,
+            'pendiente': str(numero) in pendientes,
+        })
+    return copias
+
+
 def _servicio() -> dict:
     servicio = estado_servicio.instantanea()
     servicio['api_ok'] = servicio['ultimo_ciclo'] is not None and servicio['corte'] is None
     for clave in ('inicio', 'ultimo_ciclo', 'ultimo_error_en', 'ultima_sincronizacion'):
         servicio[clave] = _hora(servicio[clave])
+    respaldo = servicio['respaldo']
+    respaldo['proximo'] = _hora(respaldo.get('proximo'))
+    for clave in ('ultimo', 'subido'):  # vienen de backup_estado.json como texto ISO
+        respaldo[clave] = (respaldo.get(clave) or '').replace('T', ' ') or None
     servicio['procesos'] = {nombre: _hora(cuando) for nombre, cuando in servicio['procesos'].items()}
     return servicio
 

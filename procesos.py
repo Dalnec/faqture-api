@@ -5,7 +5,6 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from base.backup.backup import backup, esta_en_ventana
 import estado_servicio
 from base.comercial.db import CredencialesApi, guardar_resultado, leer_credenciales_api
 from config import PROVEEDOR_FAQTURE, Config
@@ -90,7 +89,6 @@ class Procesador:
                 corte = self._ejecutar_proceso(proceso, emisor)
                 if corte:
                     break
-        self._respaldar()
         estado_servicio.registrar_ciclo(corte)
         return corte
 
@@ -180,16 +178,6 @@ class Procesador:
             log.warning(f'{prefijo} -> se reintentará: {resultado.error} ({ms}ms)')
         else:
             log.error(f'{prefijo} -> {resultado.estado.value}: {resultado.error} ({ms}ms)')
-
-    # ------------------------------------------------------------------ backup
-
-    def _respaldar(self) -> None:
-        if not self.config.db_state or not esta_en_ventana(self.config):
-            return
-        try:
-            backup(self.config)
-        except Exception as e:
-            log.error(f'[BACKUP] Error: {e}')
 
     def _avisar_una_vez(self, clave: str, mensaje: str) -> None:
         if clave not in self._avisos:

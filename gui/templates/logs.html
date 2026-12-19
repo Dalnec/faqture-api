@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Logs{% endblock %}
+{% block content %}
+<section class="card">
+    <h2>Logs <span class="sub" id="log-info"></span></h2>
+    <div class="logs-filtros">
+        <select id="log-archivo" aria-label="Archivo">
+            <option value="general">General (faqture.log)</option>
+            <option value="errores">Solo errores (faqture_error.log)</option>
+        </select>
+        <select id="log-nivel" aria-label="Nivel mínimo">
+            {% for nivel in niveles %}<option value="{{ nivel }}" {{ 'selected' if nivel == 'INFO' }}>{{ nivel }} o más grave</option>{% endfor %}
+        </select>
+        <input type="search" id="log-texto" placeholder="Buscar texto (p. ej. BACKUP, F001-123)…" aria-label="Buscar">
+        <label style="margin:0;display:flex;gap:6px;align-items:center;"><input type="checkbox" id="log-auto" checked> Actualizar cada 10 s</label>
+        <button class="btn" id="log-recargar">Recargar</button>
+        <a class="btn" id="log-descargar" href="/logs/descargar/general">Descargar</a>
+    </div>
+    <div class="log-vista" id="log-vista">Cargando…</div>
+    <p class="hint">Se muestran las últimas 500 entradas. El archivo completo se obtiene con Descargar.</p>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    const vista = document.getElementById('log-vista');
+    const archivo = document.getElementById('log-archivo');
+    const nivel = document.getElementById('log-nivel');
+    const texto = document.getElementById('log-texto');
+    const auto = document.getElementById('log-auto');
+    const esc = t => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    let espera;
+
+    async function cargar() {
+        const params = new URLSearchParams({ archivo: archivo.value, nivel: nivel.value, texto: texto.value });
+        document.getElementById('log-descargar').href = '/logs/descargar/' + archivo.value;
+        const r = await fetch('/api/logs?' + params);
+        const datos = await r.json().catch(() => ({}));
+        if (!r.ok) { vista.textContent = datos.error || ('Error HTTP ' + r.status); return; }
+        const abajo = vista.scrollTop + vista.clientHeight >= vista.scrollHeight - 30;
+        vista.innerHTML = datos.entradas.length
+            ? datos.entradas.map(e => `<div class="l-${esc(e.nivel)}">${esc(e.texto)}</div>`).join('')
+            : 'No hay entradas con ese filtro.';
+        document.getElementById('log-info').textContent = `${datos.archivo} · ${datos.entradas.length} entradas`;
+        if (abajo) vista.scrollTop = vista.scrollHeight;
+    }
+    [archivo, nivel].forEach(c => c.addEventListener('change', cargar));
+    texto.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(cargar, 300); });
+    document.getElementById('log-recargar').addEventListener('click', cargar);
+    setInterval(() => { if (auto.checked && !document.hidden) cargar(); }, 10000);
+    cargar().then(() => { vista.scrollTop = vista.scrollHeight; });
+})();
+</script>
+{% endblock %}

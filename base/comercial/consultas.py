@@ -309,3 +309,12 @@ def read_venta_by_id(id_venta):
                 return None
             cols = [d[0] for d in cursor.description]
             return _serialize_row(dict(zip(cols, row)))
+
+
+def pendiente_mas_antiguo():
+    """Fecha del comprobante pendiente más antiguo (None si no hay). Para los avisos del dashboard."""
+    with get_connection() as cnx:
+        with cnx.cursor() as cursor:
+            cursor.execute("SELECT MIN(fecha_hora) FROM comercial.ventas WHERE estado_declaracion = 'PENDIENTE'")
+            fila = cursor.fetchone()
+    return fila[0] if fila else None

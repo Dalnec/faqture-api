@@ -25,6 +25,7 @@ class EstadoServicio:
     pausado: bool = False
     ultima_sincronizacion: datetime | None = None
     procesos: dict[str, datetime] = field(default_factory=dict)  # última ejecución por proceso
+    respaldo: dict[str, Any] = field(default_factory=dict)        # ver base/backup/servicio.py; vacío: BU_STATE off
 
 
 _estado = EstadoServicio()
@@ -60,6 +61,11 @@ def registrar_panel(pausado: bool, panel_ok: bool | None, ultima_sincronizacion:
         _estado.pausado = pausado
         _estado.panel_ok = panel_ok
         _estado.ultima_sincronizacion = ultima_sincronizacion
+
+
+def registrar_respaldo(**campos: Any) -> None:
+    with _lock:
+        _estado.respaldo.update(campos)
 
 
 def instantanea() -> dict[str, Any]:

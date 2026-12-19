@@ -163,3 +163,9 @@ service.log
 installer/dist/
 # Identificador de instalación (se genera al arrancar)
 client_id.txt
+client_key.txt
+backup_estado.json
+pausa_local.json
+*.backup.gz
+*.backup.gz.tmp
+*.dump.tmp

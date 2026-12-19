@@ -34,8 +34,8 @@ class Config:
     db_bk_name: str
     db_state: bool
     db_drive: bool
-    db_time: str
-    db_time2: str
+    db_time: str   # primera hora de backup (HH:MM o HH:MM:SS); la valida base/backup/backup.py
+    db_time2: str  # segunda hora de backup
     # [MAIN] procesos habilitados
     state_doc: bool
     state_anul: bool

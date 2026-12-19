@@ -99,6 +99,8 @@ Type: files; Name: "{app}\updater.log"
 const
   // Valor que devuelve GetIniString cuando la clave no existe en config.ini.
   CLAVE_FALTANTE = '<<faltante>>';
+  HORA_BACKUP_1 = '10:50:00';
+  HORA_BACKUP_2 = '17:30:00';
 
 var
   // DB connection page
@@ -126,6 +128,8 @@ var
   GuiDashboardCheck: TNewCheckBox;
   GuiAccesoCheck: TNewCheckBox;
   GuiNota: TNewStaticText;
+  // Clave del dashboard
+  ClavePage: TInputQueryWizardPage;
   // Backend (monitoreo central) page
   BackendPage: TInputQueryWizardPage;
   // Final page
@@ -194,6 +198,11 @@ begin
   BackupPage.Values[0] := IniTexto('BACKUP', 'BU_NAME', BackupPage.Values[0]);
   BackupPage.Values[1] := IniTexto('BACKUP', 'BU_TIME', BackupPage.Values[1]);
   BackupPage.Values[2] := IniTexto('BACKUP', 'BU_TIME2', BackupPage.Values[2]);
+  { Ventana antigua (a cualquier hora): el servicio ya la interpreta como las horas por defecto. }
+  if (Pos('00:00', BackupPage.Values[1]) = 1) and (Pos('23:59', BackupPage.Values[2]) = 1) then begin
+    BackupPage.Values[1] := HORA_BACKUP_1;
+    BackupPage.Values[2] := HORA_BACKUP_2;
+  end;
   BackupEnabled.Checked := IniBool('BACKUP', 'BU_STATE', BackupEnabled.Checked);
   BackupDrive.Checked := IniBool('BACKUP', 'BU_DRIVE', BackupDrive.Checked);
 
@@ -240,8 +249,8 @@ begin
   EscribirClave('BACKUP', 'BU_NAME', BackupPage.Values[0]);
   EscribirClave('BACKUP', 'BU_STATE', BoolToStr(BackupEnabled.Checked));
   EscribirClave('BACKUP', 'BU_DRIVE', BoolToStr(BackupDrive.Checked));
-  EscribirClave('BACKUP', 'BU_TIME', BackupPage.Values[1]);
-  EscribirClave('BACKUP', 'BU_TIME2', BackupPage.Values[2]);
+  EscribirClave('BACKUP', 'BU_TIME', Trim(BackupPage.Values[1]));
+  EscribirClave('BACKUP', 'BU_TIME2', Trim(BackupPage.Values[2]));
 
   EscribirClave('MAIN', 'M_DOC', BoolToStr(ProcDocCheck.Checked));
   EscribirClave('MAIN', 'M_ANUL', BoolToStr(ProcAnulCheck.Checked));
@@ -320,16 +329,16 @@ begin
   BackupPage := CreateInputQueryPage(DBPage.ID,
     'Configuración de Backup',
     'Backup automático de la base de datos',
-    'El backup se ejecuta mediante pg_dump dentro de la ventana horaria definida.');
+    'Se hacen dos backups al día (pg_dump). Si el equipo estaba apagado, se hace al encenderlo.');
   BackupPage.Add('Nombre del backup (BU_NAME):', False);
-  BackupPage.Add('Hora inicio (BU_TIME):', False);
-  BackupPage.Add('Hora fin (BU_TIME2):', False);
+  BackupPage.Add('Primer backup, HH:MM (BU_TIME):', False);
+  BackupPage.Add('Segundo backup, HH:MM (BU_TIME2):', False);
   BackupPage.Values[0] := 'FaqtureBackup';
-  BackupPage.Values[1] := '00:00:00';
-  BackupPage.Values[2] := '23:59:00';
+  BackupPage.Values[1] := HORA_BACKUP_1;
+  BackupPage.Values[2] := HORA_BACKUP_2;
   BackupEnabled := NuevoCheck(BackupPage, 'Habilitar backup automático (BU_STATE)',
     BackupPage.Edits[2].Top + ScaleY(30), False);
-  BackupDrive := NuevoCheck(BackupPage, 'Subir backup a Google Drive (BU_DRIVE)',
+  BackupDrive := NuevoCheck(BackupPage, 'Copia en Google Drive de TSI, requiere su aprobación (BU_DRIVE)',
     BackupEnabled.Top + ScaleY(25), False);
 
   // === Page 3: Processes ===
@@ -394,8 +403,17 @@ begin
   GuiNota.WordWrap := True;
   GuiNota.Caption := 'El dashboard se abre en el navegador en http://127.0.0.1:5555 (solo desde este equipo).';
 
-  // === Page 6: Monitoreo central ===
-  BackendPage := CreateInputQueryPage(GuiPage.ID,
+  // === Page 6: Clave del dashboard ===
+  ClavePage := CreateInputQueryPage(GuiPage.ID,
+    'Clave del dashboard',
+    'Protege las acciones del técnico: cambiar credenciales, reenviar, pausar, respaldar y ver logs',
+    'Ver el estado no pide clave. Si ya hay una clave y deja ambos campos vacíos, se conserva. ' +
+    'Se puede cambiar luego con "faqture.exe --clave" como administrador.');
+  ClavePage.Add('Clave (mínimo 6 caracteres):', True);
+  ClavePage.Add('Repita la clave:', True);
+
+  // === Page 7: Monitoreo central ===
+  BackendPage := CreateInputQueryPage(ClavePage.ID,
     'Monitoreo Central',
     'Panel central de errores, pausa remota y cambio remoto de credenciales',
     'Deje BACKEND_URL vacío para no reportar al panel.');
@@ -440,6 +458,20 @@ begin
       Result := False;
 end;
 
+{ HH:MM o HH:MM:SS, igual que base/backup/backup.py. }
+function EsHora(const Valor: String): Boolean;
+begin
+  Result := ((Length(Valor) = 5) or (Length(Valor) = 8)) and (Valor[3] = ':')
+    and EsNumero(Copy(Valor, 1, 2)) and EsNumero(Copy(Valor, 4, 2));
+  if Result then
+    Result := (StrToInt(Copy(Valor, 1, 2)) < 24) and (StrToInt(Copy(Valor, 4, 2)) < 60);
+  if Result and (Length(Valor) = 8) then begin
+    Result := (Valor[6] = ':') and EsNumero(Copy(Valor, 7, 2));
+    if Result then
+      Result := StrToInt(Copy(Valor, 7, 2)) < 60;
+  end;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Url: String;
@@ -451,6 +483,23 @@ begin
       Result := False;
     end else if DBPage.Values[4] = '' then begin
       MsgBox('Debe ingresar la contraseña de la base de datos.', mbError, MB_OK);
+      Result := False;
+    end;
+  end else if CurPageID = BackupPage.ID then begin
+    if not (EsHora(Trim(BackupPage.Values[1])) and EsHora(Trim(BackupPage.Values[2]))) then begin
+      MsgBox('Las horas de backup deben tener el formato HH:MM, por ejemplo 10:50.', mbError, MB_OK);
+      Result := False;
+    end;
+  end else if CurPageID = ClavePage.ID then begin
+    if (ClavePage.Values[0] = '') and (ClavePage.Values[1] = '') then begin
+      if IniTexto('GUI', 'CLAVE_HASH', '') = '' then
+        Result := MsgBox('Sin clave, las acciones del dashboard quedarán bloqueadas hasta definirla con ' +
+          '"faqture.exe --clave". ¿Continuar sin clave?', mbConfirmation, MB_YESNO) = IDYES;
+    end else if ClavePage.Values[0] <> ClavePage.Values[1] then begin
+      MsgBox('Las claves no coinciden.', mbError, MB_OK);
+      Result := False;
+    end else if Length(ClavePage.Values[0]) < 6 then begin
+      MsgBox('La clave debe tener al menos 6 caracteres.', mbError, MB_OK);
       Result := False;
     end;
   end else if CurPageID = BackendPage.ID then begin
@@ -465,8 +514,35 @@ begin
   end;
 end;
 
+{ Guarda el hash de la clave del dashboard con el propio faqture.exe (config.ini solo guarda el hash).
+  La clave pasa por un archivo temporal en {tmp}, que se borra enseguida. En modo silencioso no se
+  muestra la página: la clave existente no se toca. }
+procedure GuardarClaveDashboard;
+var
+  Archivo: String;
+  Lineas: TArrayOfString;
+  Codigo: Integer;
+begin
+  if WizardSilent or (ClavePage.Values[0] = '') then
+    exit;
+  Archivo := ExpandConstant('{tmp}\clave_dashboard.txt');
+  SetArrayLength(Lineas, 1);
+  Lineas[0] := ClavePage.Values[0];
+  if not SaveStringsToUTF8File(Archivo, Lineas, False) then
+    Codigo := -1
+  else if not Exec(ExpandConstant('{app}\{#MyAppExeName}'), '--clave-desde "' + Archivo + '"',
+                   ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Codigo) then
+    Codigo := -1;
+  DeleteFile(Archivo);
+  if Codigo <> 0 then
+    MsgBox('No se pudo guardar la clave del dashboard. Defínala luego con "faqture.exe --clave" ' +
+      'en una consola como administrador.', mbError, MB_OK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  if CurStep = ssPostInstall then begin
     GuardarConfig;
+    GuardarClaveDashboard;
+  end;
 end;

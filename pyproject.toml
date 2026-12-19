@@ -4,8 +4,6 @@ version = "2.0.1"
 description = "Sistema de procesamiento de comprobantes electronicos SUNAT"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "google-api-python-client>=2.198.0",
-    "google-auth-oauthlib>=1.4.0",
     "psycopg2>=2.9.12",
     "colorama>=0.4.6",
     "flask>=3.0",

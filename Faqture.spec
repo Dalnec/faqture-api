@@ -7,6 +7,7 @@ added_files = [
     ('models', 'models'),
     ('base', 'base'),
     ('gui/templates', 'gui/templates'),
+    ('gui/static', 'gui/static'),
     ('logo.ico', '.'),
 ]
 
@@ -31,7 +32,6 @@ a = Analysis(
         'werkzeug.serving',
         'pystray._win32',
         'PIL',
-        'google-api-python-client',
         # Módulos del proyecto que se importan de forma diferida
         'procesos',
         'dominio',
@@ -41,8 +41,15 @@ a = Analysis(
         'envio.backend',
         'gui.tray',
         'gui.dashboard',
+        'gui.seguridad',
+        'gui.avisos',
+        'gui.conexiones',
+        'gui.registros',
+        'pausa_local',
         'base.comercial.consultas',
-        'base.backup.send_drive',
+        'base.backup.backup',
+        'base.backup.servicio',
+        'base.backup.subida',
         'vendor.faqture_client',
         'vendor.faqture_client.resources',
     ],

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Ingresar clave{% endblock %}
+{% block content %}
+<div class="card acceso">
+    <h2>Clave del dashboard</h2>
+    {% if sin_clave %}
+    <div class="alert alert-warn">{{ mensaje_sin_clave }}</div>
+    <p class="hint">Mientras tanto se puede ver el estado, pero no cambiar credenciales, reenviar, pausar, respaldar ni leer los logs.</p>
+    <div class="acciones"><a class="btn" href="/">Volver al inicio</a></div>
+    {% else %}
+    <p class="hint" style="margin-bottom:14px;">Necesaria para cambiar credenciales, reenviar, pausar, respaldar y leer los logs. La sesión se cierra tras 15 minutos sin uso.</p>
+    {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+    <form method="POST" action="/acceso">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="siguiente" value="{{ siguiente }}">
+        <label>Clave<input type="password" name="clave" autocomplete="current-password" required autofocus></label>
+        <div class="acciones">
+            <button type="submit" class="btn btn-primary">Ingresar</button>
+            <a class="btn" href="/">Cancelar</a>
+        </div>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}

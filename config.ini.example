@@ -11,9 +11,11 @@ DB_PORT = 5432
 [BACKUP]
 BU_NAME = FaqtureBackup
 BU_STATE = False
+; Copia en el Google Drive de TSI (TSI debe aprobar la instalación; no requiere credenciales aquí)
 BU_DRIVE = False
-BU_TIME = 00:00:00
-BU_TIME2 = 23:59:00
+; Dos horas de backup al día (HH:MM). Si la PC estaba apagada, se hace al encenderla
+BU_TIME = 10:50
+BU_TIME2 = 17:30
 
 [MAIN]
 M_DOC = True
@@ -46,3 +48,7 @@ CLIENT_NAME = Nombre descriptivo del cliente
 DASHBOARD = True
 ; El instalador crea el acceso directo "Faqture Dashboard" en el escritorio y el menú Inicio
 SHORTCUT = True
+; Hash de la clave del dashboard (cambiar credenciales, reenviar, pausar, respaldar, ver logs).
+; No se escribe a mano: lo genera el instalador o "faqture.exe --clave" (como administrador).
+; Vacío: esas acciones quedan bloqueadas; ver el estado sigue libre.
+CLAVE_HASH =

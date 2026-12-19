@@ -22,6 +22,7 @@
     {% endfor %}
 
     <form method="POST" action="/empresa">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>
             URL del API (efactur_url)
             <input type="text" name="efactur_url" value="{{ empresa[1] if empresa else '' }}" required>

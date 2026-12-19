@@ -1,114 +1,36 @@
 {% extends "base.html" %}
-{% block title %}Dashboard{% endblock %}
+{% block title %}Inicio{% endblock %}
 {% block content %}
-<meta http-equiv="refresh" content="30">
-
-<div class="card">
-    <h2>Estado del Sistema</h2>
-    <div class="status-grid">
-        <div class="status-item">
-            <div class="dot {{ 'ok' if db_status else 'error' }}"></div>
-            <span>Base de Datos</span>
-        </div>
-        <div class="status-item">
-            {% if servicio.pausado %}
-            <div class="dot warn"></div><span>Envío pausado desde el panel central</span>
-            {% elif servicio.corte == 'credential' %}
-            <div class="dot error"></div><span>API: credenciales rechazadas (reintenta cada minuto)</span>
-            {% elif servicio.corte == 'connection' %}
-            <div class="dot error"></div><span>API: sin conexión (reintenta cada minuto)</span>
-            {% elif servicio.ultimo_ciclo %}
-            <div class="dot ok"></div><span>API {{ config.proveedor }}: enviando</span>
-            {% else %}
-            <div class="dot off"></div><span>API: el envío no está corriendo en este proceso</span>
-            {% endif %}
-        </div>
-        <div class="status-item">
-            {% if not config.backend_url %}
-            <div class="dot off"></div><span>Panel central desactivado (BACKEND_URL vacío)</span>
-            {% elif servicio.panel_ok %}
-            <div class="dot ok"></div><span>Panel central conectado</span>
-            {% elif servicio.panel_ok is none %}
-            <div class="dot off"></div><span>Panel central: aún sin consultar</span>
-            {% else %}
-            <div class="dot error"></div><span>Panel central sin respuesta</span>
-            {% endif %}
-        </div>
-        <div class="status-item">
-            <div class="dot {{ 'ok' if config.state_anul and config.proveedor == 'faqture' else 'off' }}"></div>
-            <span>
-                {% if config.state_anul and config.proveedor == 'faqture' %}Consulta de bajas a SUNAT cada 30 min
-                {% elif config.state_anul %}Bajas: las confirma el proveedor legacy
-                {% else %}Anulaciones desactivadas (M_ANUL){% endif %}
-            </span>
-        </div>
-    </div>
-
-    <div style="margin-top:12px;">
-        <div class="info-row"><span class="info-label">Versión</span><span class="info-value">{{ app_version }}</span></div>
-        <div class="info-row"><span class="info-label">Servicio iniciado</span><span class="info-value">{{ servicio.inicio or '—' }}</span></div>
-        <div class="info-row"><span class="info-label">Último ciclo de envío</span><span class="info-value">{{ servicio.ultimo_ciclo or '—' }}</span></div>
-        {% if servicio.procesos.get('CONSULTA_BAJA') %}
-        <div class="info-row"><span class="info-label">Última consulta de bajas</span><span class="info-value">{{ servicio.procesos.CONSULTA_BAJA }}</span></div>
-        {% endif %}
-        {% if config.backend_url %}
-        <div class="info-row"><span class="info-label">Panel central</span><span class="info-value">{{ config.backend_url }} · {{ config.client_name or 'sin CLIENT_NAME' }}</span></div>
-        <div class="info-row"><span class="info-label">Última consulta al panel</span><span class="info-value">{{ servicio.ultima_sincronizacion or '—' }} (cada {{ config.poll_interval }} s)</span></div>
-        {% endif %}
-        {% if servicio.ultimo_error %}
-        <div class="info-row"><span class="info-label">Último error</span><span class="info-value" style="color:#991b1b;">{{ servicio.ultimo_error_en }} · {{ servicio.ultimo_error[:300] }}</span></div>
-        {% endif %}
-    </div>
+<div id="portada" aria-live="polite">
+{% include "_portada.html" %}
 </div>
 
-<div class="card">
-    <h2>Documentos</h2>
-    <div class="stats-grid">
-        <a class="stat" href="/documents"><div class="number">{{ stats.get('total', 0) }}</div><div class="label">Total</div></a>
-        <a class="stat" href="/documents?estado=PENDIENTE"><div class="number">{{ stats.get('PENDIENTE', 0) }}</div><div class="label">Pendientes</div></a>
-        <a class="stat" href="/documents?estado=PROCESADO"><div class="number">{{ stats.get('PROCESADO', 0) }}</div><div class="label">Procesados</div></a>
-        <a class="stat" href="/documents?estado=ERROR"><div class="number" style="{{ 'color:#dc2626' if stats.get('ERROR') }}">{{ stats.get('ERROR', 0) }}</div><div class="label">Con error</div></a>
-    </div>
-</div>
+<dialog id="dlg-pausa" aria-labelledby="dlg-pausa-titulo">
+    <form id="form-pausa" method="dialog">
+        <h3 id="dlg-pausa-titulo">Pausar el envío en esta PC</h3>
+        <p>No se envían comprobantes ni bajas mientras dure. Los backups siguen. La pausa se mantiene aunque se reinicie la PC.</p>
+        <label>Durante
+            <select name="minutos" style="width:100%;margin-top:4px;">
+                {% for minutos in plazos %}
+                <option value="{{ minutos }}">{{ (minutos // 60) ~ ' h' if minutos >= 60 else minutos ~ ' min' }}</option>
+                {% endfor %}
+                <option value="">Hasta reanudar</option>
+            </select>
+        </label>
+        <label>Motivo (opcional)<input type="text" name="motivo" maxlength="200" placeholder="Ej.: cambio de certificado"></label>
+        <div class="acciones">
+            <button type="submit" value="cancelar" class="btn" formnovalidate>Cancelar</button>
+            <button type="submit" value="ok" class="btn btn-primary">Pausar</button>
+        </div>
+    </form>
+</dialog>
 
-<div class="card">
-    <h2>Anulaciones (bajas)</h2>
-    <div class="stats-grid">
-        <a class="stat" href="/documents?tab=anulados&estado=PENDIENTE"><div class="number">{{ bajas.get('PENDIENTE', 0) }}</div><div class="label">Por pedir</div></a>
-        <a class="stat" href="/documents?tab=anulados&estado=ENVIADO"><div class="number">{{ bajas.get('ENVIADO', 0) }}</div><div class="label">Esperando SUNAT</div></a>
-        <a class="stat" href="/documents?tab=anulados&estado=PROCESADO"><div class="number">{{ bajas.get('PROCESADO', 0) }}</div><div class="label">Aceptadas</div></a>
-        <a class="stat" href="/documents?tab=anulados&estado=RECHAZADO"><div class="number" style="{{ 'color:#dc2626' if bajas.get('RECHAZADO') }}">{{ bajas.get('RECHAZADO', 0) }}</div><div class="label">Rechazadas</div></a>
-        <a class="stat" href="/documents?tab=anulados&estado=ERROR"><div class="number" style="{{ 'color:#dc2626' if bajas.get('ERROR') }}">{{ bajas.get('ERROR', 0) }}</div><div class="label">Sin respuesta 24 h</div></a>
-    </div>
-</div>
-
-<div class="card">
-    <h2>Empresa</h2>
-    {% if empresa %}
-    <div class="info-row">
-        <span class="info-label">Token</span>
-        <span class="info-value">{{ (empresa[0] or '')[:12] }}…</span>
-    </div>
-    <div class="info-row">
-        <span class="info-label">URL</span>
-        <span class="info-value">{{ empresa[1] }}</span>
-    </div>
-    {% if empresa[2] %}
-    <div class="info-row">
-        <span class="info-label">Direccion</span>
-        <span class="info-value">{{ empresa[2] }}</span>
-    </div>
-    {% endif %}
-    {% else %}
-    <p style="color:#888;font-size:13px;">No se pudo cargar la informacion de la empresa.</p>
-    {% endif %}
-    <div style="margin-top:12px;">
-        <a href="/empresa" class="btn btn-primary">Editar Configuracion</a>
-    </div>
-</div>
-<style>
-    a.stat { text-decoration: none; color: inherit; }
-    a.stat:hover { background: #eef0f3; }
-    .status-grid { grid-template-columns: 1fr 1fr; }
-</style>
+<dialog id="dlg-conexiones" aria-labelledby="dlg-conexiones-titulo">
+    <form method="dialog">
+        <h3 id="dlg-conexiones-titulo">Prueba de conexiones</h3>
+        <p>No envía comprobantes ni sube copias: solo comprueba que cada servicio responda.</p>
+        <div class="resultado"></div>
+        <div class="acciones"><button type="submit" class="btn">Cerrar</button></div>
+    </form>
+</dialog>
 {% endblock %}

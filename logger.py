@@ -33,6 +33,8 @@ class ColorFormatter(logging.Formatter):
     """Formatter that adds ANSI colors to console output."""
 
     def format(self, record):
+        # Copia: el mismo record va después a los archivos, que no deben llevar códigos ANSI.
+        record = logging.makeLogRecord(record.__dict__)
         color = COLORS.get(record.levelname, COLORS['RESET'])
         record.levelname = f"{color}{record.levelname}{COLORS['RESET']}"
         return super().format(record)

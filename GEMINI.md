@@ -11,7 +11,7 @@ The service polls a local PostgreSQL database for pending or un-processed docume
 *   **Language:** Python 3
 *   **Database:** PostgreSQL (`psycopg2`)
 *   **HTTP Client:** `requests` (for REST API communication)
-*   **Backups:** `pg_dump`, `google_api_python_client` (Google Drive)
+*   **Backups:** `pg_dump`; Google Drive via temporary upload URLs (no Google credentials on the client)
 *   **Configuration:** `configparser` (INI files)
 *   **Packaging:** PyInstaller (indicated by `Faqture.spec`)
 
@@ -22,7 +22,7 @@ The service polls a local PostgreSQL database for pending or un-processed docume
 *   **`api/api.py`:** Contains the `ApiClient` which handles the HTTP POST/PUT requests to the external billing API. It handles success/error responses and triggers database updates to reflect the new state (e.g., updating with an `external_id` or marking as 'PROCESADO').
 *   **`models/comercial/`:** Contains the data access layer. Modules like `models.py` execute SQL queries to fetch pending documents from the PostgreSQL database (`comercial.ventas`, `comercial.detalle_venta`, etc.) and transform them into structured Python dictionaries representing the expected JSON format for the external API.
 *   **`base/comercial/db.py`:** (Inferred) Contains the actual database connection and update operations (e.g., `update_venta_pgsql`).
-*   **`base/backup/`:** Contains the logic for scheduled database backups (`backup.py` using `pg_dump` and gzip) and uploading to Google Drive (`send_drive.py`).
+*   **`base/backup/`:** Contains the logic for scheduled database backups at two fixed times (`backup.py`), the background thread (`servicio.py`) and the Google Drive upload (`subida.py`).
 
 ## Building and Running
 
