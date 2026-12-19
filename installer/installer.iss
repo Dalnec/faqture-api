@@ -515,7 +515,7 @@ begin
 end;
 
 { Guarda el hash de la clave del dashboard con el propio faqture.exe (config.ini solo guarda el hash).
-  La clave pasa por un archivo temporal en {tmp}, que se borra enseguida. En modo silencioso no se
+  La clave pasa por un archivo en la carpeta temporal del instalador, que se borra enseguida. En modo silencioso no se
   muestra la página: la clave existente no se toca. }
 procedure GuardarClaveDashboard;
 var
